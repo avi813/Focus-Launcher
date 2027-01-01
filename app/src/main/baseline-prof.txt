@@ -1,0 +1,20 @@
+# ART Baseline Profile for Focus Launcher (optimizes cold start & 60 fps scrolling on Helio G85)
+HSPLcom/focuslauncher/app/MainActivity;->**(**)**
+HSPLcom/focuslauncher/app/service/FocusGuardAccessibilityService;->**(**)**
+HSPLcom/focuslauncher/app/service/GuardEngine;->**(**)**
+HSPLcom/focuslauncher/app/data/AppRepository;->**(**)**
+HSPLcom/focuslauncher/app/data/FocusRepository;->**(**)**
+HSPLcom/focuslauncher/app/data/SecurityManager;->**(**)**
+HSPLcom/focuslauncher/app/data/UsageStatsHelper;->**(**)**
+HSPLcom/focuslauncher/app/ui/MainViewModel;->**(**)**
+HSPLcom/focuslauncher/app/ui/theme/ThemeKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/HomeScreenKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/AppDrawerScreenKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/FocusScreenKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/TasksNotesScreenKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/ScreenTimeScreenKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/SettingsScreenKt;->**(**)**
+HSPLcom/focuslauncher/app/ui/screens/OnboardingScreenKt;->**(**)**
+Landroidx/compose/runtime/ComposerImpl;
+Landroidx/compose/foundation/lazy/LazyListState;
+Landroidx/compose/material3/MaterialExpressiveThemeKt;

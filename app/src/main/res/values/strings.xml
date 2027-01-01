@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Focus Launcher</string>
+    <string name="accessibility_service_label">Focus Launcher App Guard</string>
+    <string name="accessibility_service_description">Detects which app is currently in the foreground so Focus Launcher can enforce App Lock, Focus Mode, daily time limits, schedules, and the 5-second pause. Never reads screen content, passwords, or text.</string>
+</resources>
