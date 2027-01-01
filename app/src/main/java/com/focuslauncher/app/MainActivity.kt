@@ -84,6 +84,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focuslauncher.app.data.AppInfo
+import com.focuslauncher.app.data.LockType
 import com.focuslauncher.app.service.FocusGuardAccessibilityService
 import com.focuslauncher.app.ui.MainViewModel
 import com.focuslauncher.app.ui.PermissionStatus
@@ -97,6 +98,7 @@ import com.focuslauncher.app.ui.screens.FocusScreen
 import com.focuslauncher.app.ui.screens.LongPressMenuSheet
 import com.focuslauncher.app.ui.screens.PermissionsScreen
 import com.focuslauncher.app.ui.screens.ScreenTimeScreen
+import com.focuslauncher.app.ui.screens.SecurityScreen
 import com.focuslauncher.app.ui.screens.SettingsScreen
 import com.focuslauncher.app.ui.screens.TasksNotesScreen
 import com.focuslauncher.app.ui.theme.FocusLauncherTheme
@@ -112,10 +114,17 @@ enum class LauncherRoute {
     FOCUS,
     SCREEN_TIME,
     SETTINGS,
+    SECURITY,
     COLOR_SELECTOR,
     PERMISSIONS,
     ONBOARDING
 }
+
+private data class SecurityGateRequest(
+    val title: String,
+    val subtitle: String,
+    val onAuthorized: () -> Unit
+)
 
 private enum class DrawerAnchor {
     OPEN,
@@ -181,7 +190,7 @@ private fun FocusLauncherApp(
     var colorReturnRoute by remember { mutableStateOf(LauncherRoute.HOME) }
     var permissionsReturnRoute by remember { mutableStateOf(LauncherRoute.SETTINGS) }
     var showLongPressMenu by remember { mutableStateOf(false) }
-    var showSettingsGate by remember { mutableStateOf(false) }
+    var securityGate by remember { mutableStateOf<SecurityGateRequest?>(null) }
     var gateError by remember { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -211,13 +220,36 @@ private fun FocusLauncherApp(
         }
     }
 
+    fun requireSecurityAuth(title: String, subtitle: String, onAuthorized: () -> Unit) {
+        if (!settings.hasPasswordSet) {
+            onAuthorized()
+            return
+        }
+        gateError = null
+        securityGate = SecurityGateRequest(
+            title = title,
+            subtitle = subtitle,
+            onAuthorized = onAuthorized
+        )
+    }
+
     fun requestOpenSettings() {
         showLongPressMenu = false
-        if (settings.lockLauncherSettings && settings.hasPasswordSet) {
-            gateError = null
-            showSettingsGate = true
+        currentRoute = LauncherRoute.SETTINGS
+    }
+
+    fun requestOpenSecurity() {
+        showLongPressMenu = false
+        if (settings.hasPasswordSet) {
+            val kind = if (settings.lockType == LockType.PATTERN) "pattern" else "password"
+            requireSecurityAuth(
+                title = "App Lock & Security",
+                subtitle = "Enter your $kind to view or change security settings."
+            ) {
+                currentRoute = LauncherRoute.SECURITY
+            }
         } else {
-            currentRoute = LauncherRoute.SETTINGS
+            currentRoute = LauncherRoute.SECURITY
         }
     }
 
@@ -239,6 +271,7 @@ private fun FocusLauncherApp(
             currentRoute = when (currentRoute) {
                 LauncherRoute.COLOR_SELECTOR -> colorReturnRoute
                 LauncherRoute.PERMISSIONS -> permissionsReturnRoute
+                LauncherRoute.SECURITY -> LauncherRoute.SETTINGS
                 else -> LauncherRoute.HOME
             }
         }
@@ -313,7 +346,9 @@ private fun FocusLauncherApp(
                             currentRoute = LauncherRoute.SCREEN_TIME
                         },
                         onOpenSettings = { requestOpenSettings() },
+                        onOpenSecurity = { requestOpenSecurity() },
                         onOpenPermissions = { openPermissionsFrom(LauncherRoute.HOME) },
+                        onRequireAuth = ::requireSecurityAuth,
                         onOpenColorSelector = {
                             showLongPressMenu = false
                             colorReturnRoute = LauncherRoute.HOME
@@ -362,7 +397,6 @@ private fun FocusLauncherApp(
                 LauncherRoute.SETTINGS -> {
                     SettingsScreen(
                         settings = settings,
-                        permissionStatus = permissionStatus,
                         onOpenColorSelector = {
                             colorReturnRoute = LauncherRoute.SETTINGS
                             currentRoute = LauncherRoute.COLOR_SELECTOR
@@ -371,14 +405,21 @@ private fun FocusLauncherApp(
                         onSetDynamicColor = viewModel::setDynamicColor,
                         onSetShowHiddenApps = viewModel::setShowHiddenApps,
                         onSetLiteMode = viewModel::setLiteMode,
-                        onSetLockSystemSettings = viewModel::setLockSystemSettings,
-                        onSetLockLauncherSettings = viewModel::setLockLauncherSettings,
-                        onSetBiometricEnabled = viewModel::setBiometricEnabled,
-                        onSetupPassword = viewModel::setupPassword,
-                        onChangePassword = viewModel::changePassword,
-                        onRegenerateRecovery = viewModel::regenerateRecoveryCode,
-                        onOpenPermissions = { openPermissionsFrom(LauncherRoute.SETTINGS) },
+                        onOpenSecurity = { requestOpenSecurity() },
                         onBack = { currentRoute = LauncherRoute.HOME }
+                    )
+                }
+
+                LauncherRoute.SECURITY -> {
+                    SecurityScreen(
+                        settings = settings,
+                        permissionStatus = permissionStatus,
+                        onSetLockSystemSettings = viewModel::setLockSystemSettings,
+                        onSetupLock = viewModel::setupPassword,
+                        onChangeLock = viewModel::changePassword,
+                        onRegenerateRecovery = viewModel::regenerateRecoveryCode,
+                        onOpenPermissions = { openPermissionsFrom(LauncherRoute.SECURITY) },
+                        onBack = { currentRoute = LauncherRoute.SETTINGS }
                     )
                 }
 
@@ -395,22 +436,28 @@ private fun FocusLauncherApp(
             }
         }
 
-        if (showSettingsGate) {
+        securityGate?.let { request ->
             PasswordGateDialog(
-                title = "Unlock Launcher Settings",
-                subtitle = "Enter your Focus Launcher password to access settings.",
+                title = request.title,
+                subtitle = request.subtitle,
                 errorMessage = gateError,
+                lockType = settings.lockType,
                 onVerify = { secret, useRecovery ->
                     if (viewModel.verifySettingsSecret(secret, useRecovery)) {
-                        showSettingsGate = false
+                        val action = request.onAuthorized
+                        securityGate = null
                         gateError = null
-                        currentRoute = LauncherRoute.SETTINGS
+                        action()
                     } else {
-                        gateError = if (useRecovery) "Incorrect recovery code." else "Incorrect password."
+                        gateError = when {
+                            useRecovery -> "Incorrect recovery code."
+                            settings.lockType == LockType.PATTERN -> "Incorrect pattern."
+                            else -> "Incorrect password."
+                        }
                     }
                 },
                 onDismiss = {
-                    showSettingsGate = false
+                    securityGate = null
                     gateError = null
                 }
             )
@@ -442,7 +489,9 @@ private fun HomeWithDrawerHost(
     onOpenTasks: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSecurity: () -> Unit,
     onOpenPermissions: () -> Unit,
+    onRequireAuth: (String, String, () -> Unit) -> Unit,
     onOpenColorSelector: () -> Unit
 ) {
     val context = LocalContext.current
@@ -859,23 +908,30 @@ private fun HomeWithDrawerHost(
                     onToggleFavorite = { viewModel.toggleFavorite(app.packageName) },
                     onToggleLocked = {
                         val isLocked = app.packageName in settings.lockedPackages
-                        if (!isLocked && !settings.hasPasswordSet) {
+                        if (!settings.hasPasswordSet) {
                             isAppMenuVisible = false
                             missingRequirementDialog =
-                                "Set an App Lock password in Settings first before locking apps." to {
+                                "Set an App Lock password or pattern in App Lock & Security first." to {
                                     closeDrawerAndReset()
-                                    onOpenSettings()
-                                }
-                        } else if (!isLocked && !permissionStatus.isAccessibilityReady) {
-                            viewModel.toggleLocked(app.packageName)
-                            isAppMenuVisible = false
-                            missingRequirementDialog =
-                                "App Lock needs Focus Guard Accessibility permission to work. Open Permissions to enable it." to {
-                                    closeDrawerAndReset()
-                                    onOpenPermissions()
+                                    onOpenSecurity()
                                 }
                         } else {
-                            viewModel.toggleLocked(app.packageName)
+                            val kind = if (settings.lockType == LockType.PATTERN) "pattern" else "password"
+                            val verb = if (isLocked) "Unlock" else "Lock"
+                            isAppMenuVisible = false
+                            onRequireAuth(
+                                "$verb ${app.label}",
+                                "Enter your $kind to ${verb.lowercase()} ${app.label}."
+                            ) {
+                                viewModel.toggleLocked(app.packageName)
+                                if (!isLocked && !permissionStatus.isAccessibilityReady) {
+                                    missingRequirementDialog =
+                                        "App Lock needs Focus Guard Accessibility permission to work. Open Permissions to enable it." to {
+                                            closeDrawerAndReset()
+                                            onOpenPermissions()
+                                        }
+                                }
+                            }
                         }
                     },
                     onToggleDistracting = {
@@ -891,9 +947,13 @@ private fun HomeWithDrawerHost(
                         }
                     },
                     onDailyLimit = {
-                        val hasLimit = settings.dailyLimitsMinutes[app.packageName] != null
-                        if (hasLimit) {
-                            viewModel.setDailyLimit(app.packageName, null)
+                        if (!settings.hasPasswordSet) {
+                            isAppMenuVisible = false
+                            missingRequirementDialog =
+                                "Set an App Lock password or pattern in App Lock & Security first to manage daily time limits." to {
+                                    closeDrawerAndReset()
+                                    onOpenSecurity()
+                                }
                         } else if (!permissionStatus.hasUsageAccess || !permissionStatus.isAccessibilityReady) {
                             isAppMenuVisible = false
                             missingRequirementDialog =
@@ -902,8 +962,14 @@ private fun HomeWithDrawerHost(
                                     onOpenPermissions()
                                 }
                         } else {
+                            val kind = if (settings.lockType == LockType.PATTERN) "pattern" else "password"
                             isAppMenuVisible = false
-                            limitDialogApp = app
+                            onRequireAuth(
+                                "Daily limit · ${app.label}",
+                                "Enter your $kind to change the daily time limit for ${app.label}."
+                            ) {
+                                limitDialogApp = app
+                            }
                         }
                     },
                     onToggleHidden = { viewModel.toggleHidden(app.packageName) },

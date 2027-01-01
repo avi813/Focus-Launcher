@@ -15,6 +15,7 @@ import com.focuslauncher.app.data.AppInfo
 import com.focuslauncher.app.data.AppRepository
 import com.focuslauncher.app.data.FocusRepository
 import com.focuslauncher.app.data.LauncherSettings
+import com.focuslauncher.app.data.LockType
 import com.focuslauncher.app.data.ScreenTimeReport
 import com.focuslauncher.app.data.SecurityManager
 import com.focuslauncher.app.data.ThemeMode
@@ -284,13 +285,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         focusRepository.setBiometricEnabled(enabled)
     }
 
-    fun setupPassword(password: String, onRecoveryGenerated: (String) -> Unit) = viewModelScope.launch {
-        val code = focusRepository.setPasswordAndRecovery(password)
+    fun setupPassword(
+        secret: String,
+        lockType: LockType = LockType.PASSWORD,
+        onRecoveryGenerated: (String) -> Unit
+    ) = viewModelScope.launch {
+        val code = focusRepository.setPasswordAndRecovery(secret, lockType)
         onRecoveryGenerated(code)
     }
 
-    fun changePassword(newPassword: String) = viewModelScope.launch {
-        focusRepository.updatePasswordOnly(newPassword)
+    fun changePassword(newSecret: String, lockType: LockType = LockType.PASSWORD) = viewModelScope.launch {
+        focusRepository.updatePasswordOnly(newSecret, lockType)
     }
 
     fun regenerateRecoveryCode(onGenerated: (String) -> Unit) = viewModelScope.launch {

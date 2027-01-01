@@ -52,13 +52,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".service.BiometricBridgeActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:launchMode="singleInstance"
-            android:theme="@style/Theme.FocusLauncher.Transparent" />
-
         <service
             android:name=".service.FocusGuardAccessibilityService"
             android:exported="false"

@@ -59,6 +59,7 @@ class FocusRepository(context: Context) {
         val LOCK_SYSTEM_SETTINGS = booleanPreferencesKey("lock_system_settings")
         val LOCK_LAUNCHER_SETTINGS = booleanPreferencesKey("lock_launcher_settings")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val LOCK_TYPE = stringPreferencesKey("lock_type")
         val PASSWORD_HASH = stringPreferencesKey("password_hash")
         val PASSWORD_SALT = stringPreferencesKey("password_salt")
         val RECOVERY_HASH = stringPreferencesKey("recovery_hash")
@@ -109,6 +110,9 @@ class FocusRepository(context: Context) {
             lockSystemSettings = prefs[Keys.LOCK_SYSTEM_SETTINGS] ?: false,
             lockLauncherSettings = prefs[Keys.LOCK_LAUNCHER_SETTINGS] ?: false,
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            lockType = prefs[Keys.LOCK_TYPE]?.let {
+                runCatching { LockType.valueOf(it) }.getOrDefault(LockType.PASSWORD)
+            } ?: LockType.PASSWORD,
             hasPasswordSet = pwHash.isNotEmpty() && pwSalt.isNotEmpty(),
             passwordHash = pwHash,
             passwordSalt = pwSalt,
@@ -356,11 +360,12 @@ class FocusRepository(context: Context) {
         dataStore.edit { it[Keys.BIOMETRIC_ENABLED] = enabled }
     }
 
-    suspend fun setPasswordAndRecovery(password: String): String {
-        val pwHashed = SecurityManager.hashSecret(password)
+    suspend fun setPasswordAndRecovery(secret: String, lockType: LockType = LockType.PASSWORD): String {
+        val pwHashed = SecurityManager.hashSecret(secret)
         val recoveryCode = SecurityManager.generateRecoveryCode()
         val recHashed = SecurityManager.hashSecret(SecurityManager.normalizeRecoveryCode(recoveryCode))
         dataStore.edit { prefs ->
+            prefs[Keys.LOCK_TYPE] = lockType.name
             prefs[Keys.PASSWORD_HASH] = pwHashed.hashBase64
             prefs[Keys.PASSWORD_SALT] = pwHashed.saltBase64
             prefs[Keys.RECOVERY_HASH] = recHashed.hashBase64
@@ -371,9 +376,10 @@ class FocusRepository(context: Context) {
         return recoveryCode
     }
 
-    suspend fun updatePasswordOnly(newPassword: String) {
-        val pwHashed = SecurityManager.hashSecret(newPassword)
+    suspend fun updatePasswordOnly(newSecret: String, lockType: LockType = LockType.PASSWORD) {
+        val pwHashed = SecurityManager.hashSecret(newSecret)
         dataStore.edit { prefs ->
+            prefs[Keys.LOCK_TYPE] = lockType.name
             prefs[Keys.PASSWORD_HASH] = pwHashed.hashBase64
             prefs[Keys.PASSWORD_SALT] = pwHashed.saltBase64
             prefs[Keys.FAILED_ATTEMPTS] = 0

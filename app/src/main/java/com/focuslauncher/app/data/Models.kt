@@ -10,6 +10,11 @@ enum class ThemeMode {
     PURE_BLACK
 }
 
+enum class LockType {
+    PASSWORD,
+    PATTERN
+}
+
 @Immutable
 data class AccentPreset(
     val name: String,
@@ -119,6 +124,7 @@ data class LauncherSettings(
     val lockSystemSettings: Boolean = false,
     val lockLauncherSettings: Boolean = false,
     val biometricEnabled: Boolean = false,
+    val lockType: LockType = LockType.PASSWORD,
     val hasPasswordSet: Boolean = false,
     val passwordHash: String = "",
     val passwordSalt: String = "",

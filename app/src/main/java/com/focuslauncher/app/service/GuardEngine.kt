@@ -35,14 +35,10 @@ object GuardEngine {
     private const val SYSTEM_SETTINGS_PACKAGE = "com.android.settings"
     private const val PAUSE_GRACE_MILLIS = 10L * 60_000L
 
-    // Unlocked packages remain unlocked while minimized / kept in the app switcher,
-    // and only re-lock when the app is actually closed (ACTIVITY_DESTROYED) or screen turns off.
-    private val unlockedPackages = ConcurrentHashMap.newKeySet<String>()
-    private val leftForegroundAtMillis = ConcurrentHashMap<String, Long>()
-
-    // Prevents AccessibilityService from reacting while BiometricBridgeActivity is foregrounded
+    // Single currently unlocked foreground app — cleared IMMEDIATELY when minimized,
+    // placed in the App Switcher / Recents, switched to another app, or screen turns off.
     @Volatile
-    var biometricInProgress: Boolean = false
+    private var activeUnlockedPackage: String? = null
 
     // Packages that passed the 5-second pause recently (packageName -> expiryMillis)
     private val pauseGraceUntil = ConcurrentHashMap<String, Long>()
@@ -51,39 +47,22 @@ object GuardEngine {
     @Volatile
     var latestSettings: LauncherSettings = LauncherSettings()
 
-    @Volatile
-    var onBiometricResult: ((packageName: String, succeeded: Boolean) -> Unit)? = null
-
     fun markUnlockedForCurrentUse(packageName: String) {
-        unlockedPackages.add(packageName)
-        leftForegroundAtMillis.remove(packageName)
+        activeUnlockedPackage = packageName
+    }
+
+    fun clearUnlock() {
+        activeUnlockedPackage = null
     }
 
     /**
-     * Called when the foreground app transitions between real apps or Home.
-     * - Minimizing or switching to another app does NOT clear the unlock.
-     * - Re-entering a previously unlocked app checks whether it was actually closed
-     *   (ACTIVITY_DESTROYED) since it left the foreground; only then is it re-locked.
+     * Called when the foreground app transitions to another app, Home, or Recents.
+     * Immediately clears the active unlock so minimized / App Switcher apps relock right away.
      */
-    fun onRealForegroundAppChanged(
-        previousPackageName: String?,
-        newPackageName: String?,
-        usageStatsHelper: UsageStatsHelper? = null
-    ) {
-        val now = System.currentTimeMillis()
-        if (previousPackageName != null && previousPackageName != newPackageName) {
-            if (unlockedPackages.contains(previousPackageName)) {
-                leftForegroundAtMillis[previousPackageName] = now
-            }
-        }
-
-        if (newPackageName != null && unlockedPackages.contains(newPackageName)) {
-            val leftAt = leftForegroundAtMillis.remove(newPackageName)
-            if (leftAt != null && usageStatsHelper != null) {
-                if (usageStatsHelper.wasPackageClosedSince(newPackageName, leftAt)) {
-                    unlockedPackages.remove(newPackageName)
-                }
-            }
+    fun onRealForegroundAppChanged(newPackageName: String?) {
+        val unlocked = activeUnlockedPackage
+        if (unlocked != null && newPackageName != unlocked) {
+            activeUnlockedPackage = null
         }
     }
 
@@ -92,10 +71,8 @@ object GuardEngine {
     }
 
     fun onScreenOff() {
-        unlockedPackages.clear()
-        leftForegroundAtMillis.clear()
+        activeUnlockedPackage = null
         pauseGraceUntil.clear()
-        biometricInProgress = false
     }
 
     fun isNeverBlockPackage(context: Context, packageName: String): Boolean {
@@ -201,13 +178,13 @@ object GuardEngine {
         // 4. App Lock (locked apps + optional System Settings lock)
         val isLockedTarget = settings.lockedPackages.contains(packageName) ||
             (settings.lockSystemSettings && packageName == SYSTEM_SETTINGS_PACKAGE)
-        if (isLockedTarget && settings.hasPasswordSet && !unlockedPackages.contains(packageName)) {
+        if (isLockedTarget && settings.hasPasswordSet && activeUnlockedPackage != packageName) {
             return GuardDecision(
                 packageName = packageName,
                 appLabel = appLabel,
                 appCategory = appCategory,
                 reason = GuardBlockReason.APP_LOCKED,
-                detail = "Enter your Focus Launcher password to open $appLabel."
+                detail = "Unlock $appLabel to continue."
             )
         }
 

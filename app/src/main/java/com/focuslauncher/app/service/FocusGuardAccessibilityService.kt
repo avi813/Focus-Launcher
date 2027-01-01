@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -76,8 +77,10 @@ import com.focuslauncher.app.data.FocusRepository
 import com.focuslauncher.app.data.GuardBlockReason
 import com.focuslauncher.app.data.GuardDecision
 import com.focuslauncher.app.data.LauncherSettings
+import com.focuslauncher.app.data.LockType
 import com.focuslauncher.app.data.SecurityManager
 import com.focuslauncher.app.data.UsageStatsHelper
+import com.focuslauncher.app.ui.components.PatternLockPad
 import com.focuslauncher.app.ui.components.ShapedAppIcon
 import com.focuslauncher.app.ui.theme.FocusLauncherTheme
 import kotlinx.coroutines.CoroutineScope
@@ -172,20 +175,9 @@ class FocusGuardAccessibilityService : AccessibilityService() {
                 GuardEngine.latestSettings = settings
                 // If user changed limits or started Focus Mode while an app is open, re-check
                 val fg = currentRealForegroundPackage
-                if (fg != null && overlayHost == null && !GuardEngine.biometricInProgress) {
+                if (fg != null && overlayHost == null) {
                     evaluateForegroundApp(fg)
                 }
-            }
-        }
-
-        GuardEngine.onBiometricResult = { unlockedPkg, succeeded ->
-            serviceScope.launch {
-                if (succeeded && activeOverlayPackage == unlockedPkg) {
-                    repository.resetFailedAttempts()
-                    dismissOverlay()
-                    scheduleDailyLimitIfNeeded(unlockedPkg)
-                }
-                // If biometric was cancelled/failed, keep the password overlay intact — zero flicker
             }
         }
 
@@ -200,40 +192,49 @@ class FocusGuardAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (GuardEngine.biometricInProgress) return
 
         val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return
         val className = event.className?.toString().orEmpty()
 
         // 1. Handle our own package carefully:
-        //    - MainActivity means the user genuinely returned to Focus Launcher Home -> clear unlock & dismiss overlay
-        //    - Any other window from our package (ComposeView overlay, BiometricBridgeActivity, dialogs) -> IGNORE!
+        //    - MainActivity means the user minimized to Focus Launcher Home -> relock immediately & dismiss overlay
+        //    - Any other window from our package (ComposeView overlay, dialogs) -> IGNORE!
         if (pkg == packageName) {
             if (className == MainActivity::class.java.name) {
                 cancelDailyLimitCallback()
-                val prev = currentRealForegroundPackage
                 currentRealForegroundPackage = null
                 foregroundSessionStartMillis = 0L
                 foregroundBaseUsedMillis = 0L
-                GuardEngine.onRealForegroundAppChanged(prev, null, usageStatsHelper)
+                GuardEngine.onRealForegroundAppChanged(null)
                 dismissOverlay()
             }
             return
         }
 
-        // 2. Ignore keyboards / IMEs, SystemUI, toasts, dialogs, and transient system popups
+        // 2. App Switcher / Recents / Overview -> relock immediately so minimized apps cannot stay unlocked
+        val lowerClass = className.lowercase()
+        if (lowerClass.contains("recents") || lowerClass.contains("overview") || pkg == "com.miui.home") {
+            cancelDailyLimitCallback()
+            currentRealForegroundPackage = null
+            foregroundSessionStartMillis = 0L
+            foregroundBaseUsedMillis = 0L
+            GuardEngine.clearUnlock()
+            dismissOverlay()
+            return
+        }
+
+        // 3. Ignore keyboards / IMEs, SystemUI, toasts, dialogs, and transient system popups
         if (shouldIgnoreTransientEvent(pkg, className)) {
             return
         }
 
-        // 3. Real third-party app foreground transition
+        // 4. Real third-party app foreground transition
         if (pkg != currentRealForegroundPackage) {
             cancelDailyLimitCallback()
-            val prev = currentRealForegroundPackage
             currentRealForegroundPackage = pkg
             foregroundSessionStartMillis = System.currentTimeMillis()
             foregroundBaseUsedMillis = usageStatsHelper.getTodayForegroundMillisForPackage(pkg)
-            GuardEngine.onRealForegroundAppChanged(prev, pkg, usageStatsHelper)
+            GuardEngine.onRealForegroundAppChanged(pkg)
         }
 
         evaluateForegroundApp(pkg)
@@ -291,7 +292,7 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         val delayMs = remaining.coerceAtLeast(500L)
         val runnable = Runnable {
             pendingLimitRunnable = null
-            if (currentRealForegroundPackage == pkg && !GuardEngine.biometricInProgress) {
+            if (currentRealForegroundPackage == pkg) {
                 evaluateForegroundApp(pkg)
             }
         }
@@ -358,7 +359,6 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         if (activeInstance === this) activeInstance = null
         _isRunning.value = false
         cancelDailyLimitCallback()
-        GuardEngine.onBiometricResult = null
         dismissOverlay()
         runCatching { unregisterReceiver(screenOffReceiver) }
         serviceScope.cancel()
@@ -416,16 +416,6 @@ class FocusGuardAccessibilityService : AccessibilityService() {
                         },
                         onVerifySecret = { candidate, useRecovery, onResult ->
                             verifyLockSecret(decision.packageName, candidate, useRecovery, onResult)
-                        },
-                        onTriggerBiometric = {
-                            GuardEngine.biometricInProgress = true
-                            startActivity(
-                                BiometricBridgeActivity.createIntent(
-                                    this@FocusGuardAccessibilityService,
-                                    decision.packageName,
-                                    decision.appLabel
-                                )
-                            )
                         }
                     )
                 }
@@ -532,11 +522,10 @@ class FocusGuardAccessibilityService : AccessibilityService() {
 
     private fun returnHome() {
         cancelDailyLimitCallback()
-        val prev = currentRealForegroundPackage
         currentRealForegroundPackage = null
         foregroundSessionStartMillis = 0L
         foregroundBaseUsedMillis = 0L
-        GuardEngine.onRealForegroundAppChanged(prev, null, usageStatsHelper)
+        GuardEngine.onRealForegroundAppChanged(null)
         dismissOverlay()
         performGlobalAction(GLOBAL_ACTION_HOME)
     }
@@ -567,8 +556,7 @@ private fun GuardOverlayContent(
     settings: LauncherSettings,
     onReturnHome: () -> Unit,
     onContinueAfterPause: () -> Unit,
-    onVerifySecret: (String, Boolean, (String?, Long) -> Unit) -> Unit,
-    onTriggerBiometric: () -> Unit
+    onVerifySecret: (String, Boolean, (String?, Long) -> Unit) -> Unit
 ) {
     Box(
         modifier = Modifier
@@ -590,8 +578,7 @@ private fun GuardOverlayContent(
                     decision = decision,
                     settings = settings,
                     onReturnHome = onReturnHome,
-                    onVerifySecret = onVerifySecret,
-                    onTriggerBiometric = onTriggerBiometric
+                    onVerifySecret = onVerifySecret
                 )
 
                 GuardBlockReason.MINDFUL_PAUSE -> MindfulPauseOverlayCard(
@@ -774,14 +761,15 @@ private fun AppLockOverlayCard(
     decision: GuardDecision,
     settings: LauncherSettings,
     onReturnHome: () -> Unit,
-    onVerifySecret: (String, Boolean, (String?, Long) -> Unit) -> Unit,
-    onTriggerBiometric: () -> Unit
+    onVerifySecret: (String, Boolean, (String?, Long) -> Unit) -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var useRecovery by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lockoutUntil by remember { mutableLongStateOf(settings.lockoutUntilMillis) }
     var lockoutSecondsLeft by remember { mutableIntStateOf(0) }
+
+    val showPattern = settings.lockType == LockType.PATTERN && !useRecovery
 
     LaunchedEffect(lockoutUntil) {
         while (true) {
@@ -795,9 +783,9 @@ private fun AppLockOverlayCard(
         }
     }
 
-    fun submit() {
-        if (lockoutSecondsLeft > 0 || input.isBlank()) return
-        onVerifySecret(input, useRecovery) { err, nextLockout ->
+    fun submit(secretValue: String = input) {
+        if (lockoutSecondsLeft > 0 || secretValue.isBlank()) return
+        onVerifySecret(secretValue, useRecovery) { err, nextLockout ->
             input = ""
             errorMessage = err
             if (nextLockout > 0L) lockoutUntil = nextLockout
@@ -827,7 +815,7 @@ private fun AppLockOverlayCard(
             packageName = decision.packageName,
             label = decision.appLabel,
             category = decision.appCategory,
-            badgeSize = 64.dp
+            badgeSize = 56.dp
         )
 
         Text(
@@ -841,6 +829,7 @@ private fun AppLockOverlayCard(
             lockoutSecondsLeft > 0 -> "Too many attempts. Try again in ${lockoutSecondsLeft}s."
             !errorMessage.isNullOrBlank() -> errorMessage!!
             useRecovery -> "Enter your one-time recovery code"
+            showPattern -> "Draw your unlock pattern"
             else -> "Enter your Focus Launcher password"
         }
 
@@ -855,49 +844,44 @@ private fun AppLockOverlayCard(
             textAlign = TextAlign.Center
         )
 
-        OutlinedTextField(
-            value = input,
-            onValueChange = {
-                input = it
-                errorMessage = null
-            },
-            singleLine = true,
-            enabled = lockoutSecondsLeft == 0,
-            label = { Text(if (useRecovery) "XXXX-XXXX-XXXX" else "Password") },
-            visualTransformation = if (useRecovery) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { submit() }),
-            modifier = Modifier.fillMaxWidth()
-        )
+        if (showPattern) {
+            PatternLockPad(
+                enabled = lockoutSecondsLeft == 0,
+                isError = !errorMessage.isNullOrBlank(),
+                onPatternStart = { errorMessage = null },
+                onTooShort = { errorMessage = "Connect at least 4 dots." },
+                onPatternComplete = { pattern -> submit(pattern) },
+                modifier = Modifier.widthIn(max = 240.dp)
+            )
+        } else {
+            OutlinedTextField(
+                value = input,
+                onValueChange = {
+                    input = it
+                    errorMessage = null
+                },
+                singleLine = true,
+                enabled = lockoutSecondsLeft == 0,
+                label = { Text(if (useRecovery) "XXXX-XXXX-XXXX" else "Password") },
+                visualTransformation = if (useRecovery) {
+                    VisualTransformation.None
+                } else {
+                    PasswordVisualTransformation()
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth()
+            )
 
-        Button(
-            onClick = { submit() },
-            enabled = lockoutSecondsLeft == 0 && input.isNotBlank(),
-            shape = RoundedCornerShape(24.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        ) {
-            Text("Unlock")
-        }
-
-        if (settings.biometricEnabled) {
             Button(
-                onClick = onTriggerBiometric,
+                onClick = { submit() },
+                enabled = lockoutSecondsLeft == 0 && input.isNotBlank(),
                 shape = RoundedCornerShape(24.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(52.dp)
             ) {
-                Text("Unlock with Biometrics")
+                Text("Unlock")
             }
         }
 
@@ -908,15 +892,23 @@ private fun AppLockOverlayCard(
                 errorMessage = null
             }
         ) {
-            Text(if (useRecovery) "Use password instead" else "Use recovery code")
+            Text(
+                when {
+                    useRecovery && settings.lockType == LockType.PATTERN -> "Use pattern instead"
+                    useRecovery -> "Use password instead"
+                    else -> "Use recovery code"
+                }
+            )
         }
 
         OutlinedButton(
             onClick = onReturnHome,
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.fillMaxWidth()
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
         ) {
-            Text("Go Home")
+            Text("Back to Home")
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.focuslauncher.app.ui.components
 
+import com.focuslauncher.app.data.LockType
+import androidx.compose.foundation.layout.widthIn
+
 import android.content.pm.ApplicationInfo
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -176,55 +179,89 @@ fun PasswordGateDialog(
     title: String,
     subtitle: String,
     errorMessage: String?,
+    lockType: LockType = LockType.PASSWORD,
     onVerify: (String, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var input by remember { mutableStateOf("") }
     var useRecovery by remember { mutableStateOf(false) }
+    var localPatternError by remember { mutableStateOf<String?>(null) }
+    val showPattern = lockType == LockType.PATTERN && !useRecovery
+    val displayError = localPatternError ?: errorMessage
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    label = { Text(if (useRecovery) "Recovery code (XXXX-XXXX-XXXX)" else "Password") },
-                    visualTransformation = if (useRecovery) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                if (showPattern) {
+                    PatternLockPad(
+                        isError = !displayError.isNullOrBlank(),
+                        onPatternStart = { localPatternError = null },
+                        onTooShort = { localPatternError = "Connect at least 4 dots." },
+                        onPatternComplete = { pattern ->
+                            localPatternError = null
+                            onVerify(pattern, false)
+                        },
+                        modifier = Modifier.widthIn(max = 240.dp)
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        singleLine = true,
+                        label = { Text(if (useRecovery) "Recovery code (XXXX-XXXX-XXXX)" else "Password") },
+                        visualTransformation = if (useRecovery) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (!displayError.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = errorMessage,
+                        text = displayError,
                         color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
                 TextButton(
                     onClick = {
                         useRecovery = !useRecovery
                         input = ""
+                        localPatternError = null
                     }
                 ) {
-                    Text(if (useRecovery) "Use password instead" else "Use recovery code")
+                    Text(
+                        when {
+                            useRecovery && lockType == LockType.PATTERN -> "Use pattern instead"
+                            useRecovery -> "Use password instead"
+                            else -> "Use recovery code"
+                        }
+                    )
                 }
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onVerify(input, useRecovery) },
-                enabled = input.isNotBlank()
-            ) {
-                Text("Unlock")
+            if (!showPattern) {
+                Button(
+                    onClick = { onVerify(input, useRecovery) },
+                    enabled = input.isNotBlank()
+                ) {
+                    Text("Unlock")
+                }
             }
         },
         dismissButton = {
