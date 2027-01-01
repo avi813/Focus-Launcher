@@ -9,8 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -65,8 +63,8 @@ import com.focuslauncher.app.ui.components.PasswordGateDialog
 import com.focuslauncher.app.ui.components.formatCountdown
 import com.focuslauncher.app.ui.screens.AppDrawerScreen
 import com.focuslauncher.app.ui.screens.ColorSelectorScreen
+import com.focuslauncher.app.ui.screens.FocusHomeScreen
 import com.focuslauncher.app.ui.screens.FocusScreen
-import com.focuslauncher.app.ui.screens.HomeScreen
 import com.focuslauncher.app.ui.screens.LongPressMenuSheet
 import com.focuslauncher.app.ui.screens.PermissionsScreen
 import com.focuslauncher.app.ui.screens.ScreenTimeScreen
@@ -74,6 +72,7 @@ import com.focuslauncher.app.ui.screens.SettingsScreen
 import com.focuslauncher.app.ui.screens.TasksNotesScreen
 import com.focuslauncher.app.ui.theme.FocusLauncherTheme
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
+import com.focuslauncher.app.ui.theme.MotionTokens
 import kotlinx.coroutines.launch
 
 enum class LauncherRoute {
@@ -168,7 +167,6 @@ private fun FocusLauncherApp(
         }
     }
 
-    // Pressing system Home button resets to Home cleanly
     LaunchedEffect(homeTrigger) {
         if (homeTrigger > 0 && settings.onboardingCompleted) {
             showLongPressMenu = false
@@ -208,17 +206,22 @@ private fun FocusLauncherApp(
             }
         }
 
+        // Screen changes: spring(0.85f, 300f) slide + 300ms FastOutSlowInEasing fade
         AnimatedContent(
             targetState = currentRoute,
             transitionSpec = {
                 if (reducedMotion) {
                     fadeIn(tween(0)) togetherWith fadeOut(tween(0))
                 } else if (targetState == LauncherRoute.HOME) {
-                    (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { -it / 10 }) togetherWith
-                        (fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { it / 8 })
+                    (fadeIn(MotionTokens.FadeTween) +
+                        slideInHorizontally(MotionTokens.ScreenSlideSpring) { -it / 10 }) togetherWith
+                        (fadeOut(MotionTokens.FadeTween) +
+                            slideOutHorizontally(MotionTokens.ScreenSlideSpring) { it / 8 })
                 } else {
-                    (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 8 }) togetherWith
-                        (fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { -it / 10 })
+                    (fadeIn(MotionTokens.FadeTween) +
+                        slideInHorizontally(MotionTokens.ScreenSlideSpring) { it / 8 }) togetherWith
+                        (fadeOut(MotionTokens.FadeTween) +
+                            slideOutHorizontally(MotionTokens.ScreenSlideSpring) { -it / 10 })
                 }
             },
             label = "routeTransition"
@@ -379,9 +382,9 @@ private fun FocusLauncherApp(
 }
 
 /**
- * Keeps HomeScreen and AppDrawerScreen BOTH composed inside one Box, driven by
- * AnchoredDraggableState. Drag offsets are read ONLY inside graphicsLayer lambdas
- * (zero recompositions during drag) for locked 60 fps on the POCO C55.
+ * Keeps FocusHomeScreen and AppDrawerScreen BOTH composed inside one Box, driven by
+ * AnchoredDraggableState with spring(0.85f, 300f). Drag offsets are read ONLY inside
+ * graphicsLayer lambdas (zero recompositions during drag) for locked 60 fps on POCO C55.
  */
 @Composable
 private fun HomeWithDrawerHost(
@@ -415,21 +418,14 @@ private fun HomeWithDrawerHost(
         AnchoredDraggableState(initialValue = DrawerAnchor.CLOSED)
     }
 
-    val drawerFlingSpec = remember(reducedMotion) {
-        if (reducedMotion) {
-            tween<Float>(durationMillis = 160)
-        } else {
-            spring<Float>(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
-        }
+    val drawerAnimSpec = remember(reducedMotion) {
+        if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
     }
 
     val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
         state = drawerState,
-        positionalThreshold = { distance -> distance * 0.22f },
-        animationSpec = drawerFlingSpec
+        positionalThreshold = { distance -> distance * 0.24f },
+        animationSpec = drawerAnimSpec
     )
 
     fun closeDrawerAndReset() {
@@ -437,7 +433,7 @@ private fun HomeWithDrawerHost(
         focusManager.clearFocus(force = true)
         drawerQuery = ""
         scope.launch {
-            drawerState.animateTo(DrawerAnchor.CLOSED)
+            drawerState.animateTo(DrawerAnchor.CLOSED, animationSpec = drawerAnimSpec)
             drawerListState.scrollToItem(0)
         }
     }
@@ -445,11 +441,10 @@ private fun HomeWithDrawerHost(
     fun openDrawer() {
         onShowLongPressMenuChange(false)
         scope.launch {
-            drawerState.animateTo(DrawerAnchor.OPEN)
+            drawerState.animateTo(DrawerAnchor.OPEN, animationSpec = drawerAnimSpec)
         }
     }
 
-    // Cleanup when drawer finishes closing via swipe
     LaunchedEffect(drawerState.currentValue) {
         if (drawerState.currentValue == DrawerAnchor.CLOSED) {
             keyboardController?.hide()
@@ -461,7 +456,6 @@ private fun HomeWithDrawerHost(
         }
     }
 
-    // System Home button closes drawer
     LaunchedEffect(homeTrigger) {
         if (homeTrigger > 0 && drawerState.currentValue != DrawerAnchor.CLOSED) {
             closeDrawerAndReset()
@@ -488,13 +482,13 @@ private fun HomeWithDrawerHost(
             )
         }
 
-        // Nested scroll bridge: dragging down at the top of LazyColumn pulls the drawer closed
-        val drawerNestedScroll = remember(drawerState, heightPx) {
+        // Smooth, jerk-free nested scroll handoff between LazyColumn and drawer close
+        val drawerNestedScroll = remember(drawerState, heightPx, drawerAnimSpec) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val delta = available.y
                     val current = drawerState.offset
-                    if (!current.isNaN() && delta < 0f && current > 0f) {
+                    if (!current.isNaN() && delta < 0f && current > 0f && source == NestedScrollSource.UserInput) {
                         val consumed = drawerState.dispatchRawDelta(delta)
                         return Offset(0f, consumed)
                     }
@@ -514,11 +508,27 @@ private fun HomeWithDrawerHost(
                     return Offset.Zero
                 }
 
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    val current = drawerState.offset
+                    if (!current.isNaN() && current > 0f && current < heightPx) {
+                        val shouldClose = available.y > 450f || (available.y >= -450f && current > heightPx * 0.24f)
+                        drawerState.animateTo(
+                            targetValue = if (shouldClose) DrawerAnchor.CLOSED else DrawerAnchor.OPEN,
+                            animationSpec = drawerAnimSpec
+                        )
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+
                 override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                     val current = drawerState.offset
                     if (!current.isNaN() && current > 0f && current < heightPx) {
-                        val shouldClose = available.y > 600f || current > heightPx * 0.25f
-                        drawerState.animateTo(if (shouldClose) DrawerAnchor.CLOSED else DrawerAnchor.OPEN)
+                        val shouldClose = available.y > 450f || (available.y >= -450f && current > heightPx * 0.24f)
+                        drawerState.animateTo(
+                            targetValue = if (shouldClose) DrawerAnchor.CLOSED else DrawerAnchor.OPEN,
+                            animationSpec = drawerAnimSpec
+                        )
                         return available
                     }
                     return Velocity.Zero
@@ -542,7 +552,7 @@ private fun HomeWithDrawerHost(
                     flingBehavior = flingBehavior
                 )
         ) {
-            // Layer 1: Home Screen (scales down to 0.92f and fades as drawer rises — pure graphicsLayer)
+            // Layer 1: Rewritten FocusHomeScreen (pure graphicsLayer scale/alpha during drawer drag)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -554,7 +564,7 @@ private fun HomeWithDrawerHost(
                         alpha = 1f - 0.55f * p
                     }
             ) {
-                HomeScreen(
+                FocusHomeScreen(
                     settings = settings,
                     installedApps = installedApps,
                     clockState = clockState,
@@ -581,7 +591,7 @@ private fun HomeWithDrawerHost(
                 )
             }
 
-            // Bottom edge bleed so expressive spring overshoot never exposes a gap at the bottom
+            // Bottom edge bleed so spring overshoot never exposes a gap
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -594,7 +604,7 @@ private fun HomeWithDrawerHost(
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
             )
 
-            // Layer 2: App Drawer Sheet (kept composed, moved only via graphicsLayer translationY)
+            // Layer 2: App Drawer Sheet (pure graphicsLayer translationY)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -638,26 +648,25 @@ private fun HomeWithDrawerHost(
                 )
             }
 
-            // Layer 3: Long-Press Floating Quick Menu (Mockup 3)
-            if (showLongPressMenu) {
-                val pendingTasks = remember(settings.tasks) { settings.tasks.count { !it.isDone } }
-                val focusSub = if (settings.focusSession.isRunning) {
-                    "${formatCountdown(focusRemainingMillis)} left"
-                } else {
-                    "Start a session"
-                }
-                LongPressMenuSheet(
-                    pendingTaskCount = pendingTasks,
-                    focusSubtitle = focusSub,
-                    onOpenFocus = onOpenFocus,
-                    onOpenTasks = onOpenTasks,
-                    onOpenStats = onOpenStats,
-                    onOpenApps = { openDrawer() },
-                    onOpenSettings = onOpenSettings,
-                    onOpenColorSelector = onOpenColorSelector,
-                    onDismiss = { onShowLongPressMenuChange(false) }
-                )
+            // Layer 3: Long-Press Floating Quick Menu (kept mounted for matching animated close)
+            val pendingTasks = remember(settings.tasks) { settings.tasks.count { !it.isDone } }
+            val focusSub = if (settings.focusSession.isRunning) {
+                "${formatCountdown(focusRemainingMillis)} left"
+            } else {
+                "Start a session"
             }
+            LongPressMenuSheet(
+                visible = showLongPressMenu,
+                pendingTaskCount = pendingTasks,
+                focusSubtitle = focusSub,
+                onOpenFocus = onOpenFocus,
+                onOpenTasks = onOpenTasks,
+                onOpenStats = onOpenStats,
+                onOpenApps = { openDrawer() },
+                onOpenSettings = onOpenSettings,
+                onOpenColorSelector = onOpenColorSelector,
+                onDismiss = { onShowLongPressMenuChange(false) }
+            )
         }
     }
 

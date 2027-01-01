@@ -1,16 +1,19 @@
 package com.focuslauncher.app.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,7 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,24 +43,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.focuslauncher.app.ui.components.AppIcons
 import com.focuslauncher.app.ui.components.pressSquish
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
-import kotlinx.coroutines.delay
+import com.focuslauncher.app.ui.theme.MotionTokens
+
+private enum class QuickMenuAnchor {
+    OPEN,
+    CLOSED
+}
 
 /**
- * Floating long-press quick menu matching Mockup 3:
- * - Dimmed scrim + floating card springing up from bottom
- * - 2x2 asymmetric tiles popping in 45ms apart (Focus, Tasks, Stats, Apps)
- * - Bottom Settings pill + Colour selector button
- * - Dismisses via tap outside, Back, or drag down
+ * Floating long-press quick menu:
+ * - Driven by AnchoredDraggableState with spring(0.85f, 300f)
+ * - Follows finger 1:1, preserves swipe velocity on release, interruptible & reversible mid-animation
+ * - Matching animated open AND animated close (never disappears instantly)
+ * - Pure graphicsLayer translation & alpha
  */
 @Composable
 fun LongPressMenuSheet(
+    visible: Boolean,
     pendingTaskCount: Int,
     focusSubtitle: String,
     onOpenFocus: () -> Unit,
@@ -68,66 +77,115 @@ fun LongPressMenuSheet(
     onOpenColorSelector: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    BackHandler(onBack = onDismiss)
-
     val reducedMotion = LocalReducedMotion.current
-    val sheetEnter = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
 
-    LaunchedEffect(Unit) {
-        if (!reducedMotion) {
-            sheetEnter.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
+    val sheetState = remember {
+        AnchoredDraggableState(initialValue = QuickMenuAnchor.CLOSED)
+    }
+    var hasOpened by remember { mutableStateOf(false) }
+
+    val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
+        state = sheetState,
+        positionalThreshold = { distance -> distance * 0.28f },
+        animationSpec = MotionTokens.SheetSpring
+    )
+
+    BackHandler(enabled = visible) {
+        onDismiss()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f * sheetEnter.value.coerceIn(0f, 1f)))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismiss
-            ),
-        contentAlignment = Alignment.BottomCenter
-    ) {
+    val scrimFade by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = MotionTokens.FadeTween,
+        label = "quickMenuScrimFade"
+    )
+
+    // Keep unmounted once completely closed and hidden
+    if (!visible && !hasOpened && sheetState.currentValue == QuickMenuAnchor.CLOSED) {
+        return
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val travelPx = with(density) { 420.dp.toPx() }.coerceAtMost(constraints.maxHeight.toFloat())
+
+        LaunchedEffect(travelPx) {
+            sheetState.updateAnchors(
+                DraggableAnchors {
+                    QuickMenuAnchor.OPEN at 0f
+                    QuickMenuAnchor.CLOSED at travelPx
+                }
+            )
+        }
+
+        LaunchedEffect(visible, travelPx) {
+            if (visible) {
+                hasOpened = true
+                sheetState.animateTo(
+                    targetValue = QuickMenuAnchor.OPEN,
+                    animationSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+                )
+            } else if (hasOpened) {
+                sheetState.animateTo(
+                    targetValue = QuickMenuAnchor.CLOSED,
+                    animationSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+                )
+                hasOpened = false
+            }
+        }
+
+        LaunchedEffect(sheetState.currentValue) {
+            if (hasOpened && visible && sheetState.currentValue == QuickMenuAnchor.CLOSED) {
+                onDismiss()
+            }
+        }
+
+        val isInteractive = visible || sheetState.currentValue != QuickMenuAnchor.CLOSED
+        if (!isInteractive) return@BoxWithConstraints
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val raw = sheetState.offset
+                    val dragFraction = if (raw.isNaN() || travelPx <= 0f) {
+                        scrimFade
+                    } else {
+                        (1f - (raw / travelPx)).coerceIn(0f, 1f)
+                    }
+                    alpha = dragFraction
+                }
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        )
+
         Surface(
             shape = ExpressiveShapes.LongPressSheetShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 14.dp)
                 .graphicsLayer {
-                    val enterY = (1f - sheetEnter.value) * 240f
-                    translationY = (enterY + dragOffsetY).coerceAtLeast(-24f)
-                    alpha = sheetEnter.value.coerceIn(0f, 1f)
+                    val raw = sheetState.offset
+                    val y = if (raw.isNaN()) travelPx else raw.coerceAtLeast(0f)
+                    translationY = y
+                    alpha = (1f - (y / travelPx.coerceAtLeast(1f)) * 0.4f).coerceIn(0f, 1f)
                 }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onVerticalDrag = { _, dragAmount ->
-                            dragOffsetY = (dragOffsetY + dragAmount).coerceAtLeast(0f)
-                        },
-                        onDragEnd = {
-                            if (dragOffsetY > 110f) {
-                                onDismiss()
-                            } else {
-                                dragOffsetY = 0f
-                            }
-                        },
-                        onDragCancel = { dragOffsetY = 0f }
-                    )
-                }
+                .anchoredDraggable(
+                    state = sheetState,
+                    orientation = Orientation.Vertical,
+                    flingBehavior = flingBehavior
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    onClick = {} // Consume taps inside card
+                    onClick = {}
                 )
         ) {
             Column(
@@ -162,8 +220,6 @@ fun LongPressMenuSheet(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         shape = ExpressiveShapes.TileTopLeftShape,
-                        staggerIndex = 0,
-                        reducedMotion = reducedMotion,
                         onClick = onOpenFocus,
                         modifier = Modifier.weight(1f)
                     )
@@ -174,8 +230,6 @@ fun LongPressMenuSheet(
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         shape = ExpressiveShapes.TileTopRightShape,
-                        staggerIndex = 1,
-                        reducedMotion = reducedMotion,
                         onClick = onOpenTasks,
                         modifier = Modifier.weight(1f)
                     )
@@ -193,8 +247,6 @@ fun LongPressMenuSheet(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         shape = ExpressiveShapes.TileBottomLeftShape,
-                        staggerIndex = 2,
-                        reducedMotion = reducedMotion,
                         onClick = onOpenStats,
                         modifier = Modifier.weight(1f)
                     )
@@ -205,8 +257,6 @@ fun LongPressMenuSheet(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface,
                         shape = ExpressiveShapes.TileBottomRightShape,
-                        staggerIndex = 3,
-                        reducedMotion = reducedMotion,
                         onClick = onOpenApps,
                         modifier = Modifier.weight(1f)
                     )
@@ -282,26 +332,10 @@ private fun QuickMenuTile(
     containerColor: Color,
     contentColor: Color,
     shape: Shape,
-    staggerIndex: Int,
-    reducedMotion: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val popProgress = remember { Animatable(if (reducedMotion) 1f else 0f) }
-
-    LaunchedEffect(Unit) {
-        if (!reducedMotion) {
-            delay(staggerIndex * 45L)
-            popProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-        }
-    }
 
     Surface(
         onClick = onClick,
@@ -310,13 +344,7 @@ private fun QuickMenuTile(
         color = containerColor,
         modifier = modifier
             .height(114.dp)
-            .graphicsLayer {
-                val p = popProgress.value
-                scaleX = 0.86f + 0.14f * p
-                scaleY = 0.86f + 0.14f * p
-                alpha = p.coerceIn(0f, 1f)
-            }
-            .pressSquish(interaction, pressedScale = 0.93f)
+            .pressSquish(interaction, pressedScale = 0.94f)
     ) {
         Column(
             modifier = Modifier

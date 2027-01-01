@@ -1,19 +1,12 @@
 package com.focuslauncher.app.ui.screens
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,11 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -44,11 +36,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -61,15 +55,23 @@ import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.TaskItem
 import com.focuslauncher.app.ui.ClockDisplayState
 import com.focuslauncher.app.ui.components.AppIcons
-import com.focuslauncher.app.ui.components.ShapedAppIcon
+import com.focuslauncher.app.ui.components.VectorAppIcons
 import com.focuslauncher.app.ui.components.formatCountdown
 import com.focuslauncher.app.ui.components.pressSquish
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
+import com.focuslauncher.app.ui.theme.MotionTokens
+import com.focuslauncher.app.ui.theme.NoFontPaddingStyle
+import com.focuslauncher.app.ui.theme.RobotoFlexFonts
 
+/**
+ * Rewritten Home Screen built to the exact 390dp proportional specification.
+ * Wraps content in Density(screenWidthPx / 390f, fontScale = 1f) so every dimension,
+ * gap, shape, and font size renders identically across all screen widths.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun HomeScreen(
+fun FocusHomeScreen(
     settings: LauncherSettings,
     installedApps: List<AppInfo>,
     clockState: ClockDisplayState,
@@ -92,11 +94,11 @@ fun HomeScreen(
         (pending + completed).take(3)
     }
 
-    // Default to Phone, Messages, Camera, Notes (never alphabetical!) until user customizes
-    val favoriteApps = remember(settings.favoritePackages, settings.favoritesCustomized, installedApps) {
-        if (settings.favoritesCustomized) {
-            val byPkg = installedApps.associateBy { it.packageName }
-            settings.favoritePackages.mapNotNull { byPkg[it] }.take(6)
+    val favoriteApps = remember(installedApps, settings.favoritePackages, settings.favoritesCustomized) {
+        val byPkg = installedApps.associateBy { it.packageName }
+        val explicit = settings.favoritePackages.mapNotNull { byPkg[it] }
+        if (explicit.isNotEmpty() || settings.favoritesCustomized) {
+            explicit.take(6)
         } else {
             AppRepository.resolveDefaultFavorites(installedApps)
         }
@@ -106,363 +108,275 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onLongPress = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPressEmptySpace()
-                    }
-                )
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
-        val compactWidth = maxWidth < 375.dp
-        val clockSizeSp = if (compactWidth) 114.sp else 126.sp
-        val clockLineHeightSp = if (compactWidth) 98.sp else 108.sp
-        val dateBadgeSize = if (compactWidth) 116.dp else 128.dp
+        val screenWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
 
-        // Tight top stack (Clock -> Focus -> Top 3), then ONE flexible Spacer above Favourites
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Stacked Clock + Scalloped Date Badge
-            Row(
+        CompositionLocalProvider(
+            LocalDensity provides Density(screenWidthPx / 390f, fontScale = 1f)
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val density = LocalDensity.current
-                val cappedDensity = remember(density) {
-                    Density(
-                        density = density.density,
-                        fontScale = density.fontScale.coerceAtMost(1.08f)
-                    )
-                }
-
-                CompositionLocalProvider(LocalDensity provides cappedDensity) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy((-14).dp)
-                    ) {
-                        SlidingClockRow(
-                            text = clockState.hour,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = clockSizeSp,
-                            lineHeight = clockLineHeightSp,
-                            reducedMotion = reducedMotion
-                        )
-                        SlidingClockRow(
-                            text = clockState.minute,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontSize = clockSizeSp,
-                            lineHeight = clockLineHeightSp,
-                            reducedMotion = reducedMotion
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onLongPress = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongPressEmptySpace()
+                            }
                         )
                     }
-                }
-
-                // Scalloped Cookie9Sided Date Badge
-                Box(
-                    modifier = Modifier
-                        .size(dateBadgeSize)
-                        .clip(ExpressiveShapes.cookie9SidedShape())
-                        .background(MaterialTheme.colorScheme.tertiaryContainer),
-                    contentAlignment = Alignment.Center
+                    .padding(top = 40.dp, start = 22.dp, end = 22.dp, bottom = 12.dp)
+            ) {
+                // 1. Top Row: Stacked 128sp Clock + 148x148 Polar Date Badge (n=9, a=0.055)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CompositionLocalProvider(LocalDensity provides cappedDensity) {
+                    Column {
+                        Box(
+                            modifier = Modifier.height(110.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = clockState.hour,
+                                style = TextStyle(
+                                    fontFamily = RobotoFlexFonts.Clock128W900,
+                                    fontSize = 128.sp,
+                                    letterSpacing = (-5.8).sp,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    platformStyle = NoFontPaddingStyle
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.height(110.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            Text(
+                                text = clockState.minute,
+                                style = TextStyle(
+                                    fontFamily = RobotoFlexFonts.Clock128W900,
+                                    fontSize = 128.sp,
+                                    letterSpacing = (-5.8).sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    platformStyle = NoFontPaddingStyle
+                                ),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // Date Badge: 148x148, n=9, a=.055, tertiaryContainer
+                    Box(
+                        modifier = Modifier
+                            .size(148.dp)
+                            .clip(ExpressiveShapes.DateBadgeShape)
+                            .background(MaterialTheme.colorScheme.tertiaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             Text(
                                 text = clockState.dayOfWeek,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = TextStyle(
+                                    fontFamily = RobotoFlexFonts.Bold15W700,
+                                    fontSize = 15.sp,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    platformStyle = NoFontPaddingStyle
+                                ),
                                 maxLines = 1
                             )
                             Text(
                                 text = clockState.dayNumber,
-                                fontSize = if (compactWidth) 38.sp else 42.sp,
-                                lineHeight = if (compactWidth) 40.sp else 44.sp,
-                                fontWeight = FontWeight.Black,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = TextStyle(
+                                    fontFamily = RobotoFlexFonts.Display56W850,
+                                    fontSize = 56.sp,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    platformStyle = NoFontPaddingStyle
+                                ),
                                 maxLines = 1
                             )
                             Text(
                                 text = clockState.monthName,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = TextStyle(
+                                    fontFamily = RobotoFlexFonts.Bold15W700,
+                                    fontSize = 15.sp,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    platformStyle = NoFontPaddingStyle
+                                ),
                                 maxLines = 1
                             )
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(14.dp))
+                // 2. Gap 18 + Focus Card (corners 40/40/40/bottomStart=14)
+                Spacer(modifier = Modifier.height(18.dp))
+                HomeFocusCard(
+                    session = settings.focusSession,
+                    focusRemainingMillis = focusRemainingMillis,
+                    reducedMotion = reducedMotion,
+                    onToggleFocus = onToggleQuickFocus,
+                    onOpenFocus = onOpenFocus
+                )
 
-            // 2. Saturated Expressive Focus Card
-            FocusHeroCard(
-                session = settings.focusSession,
-                remainingMillis = focusRemainingMillis,
-                reducedMotion = reducedMotion,
-                onCardClick = onOpenFocus,
-                onTogglePlayStop = onToggleQuickFocus
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
-            // 3. Top 3 Today Segmented List
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                // 3. Gap 14 + Header 36 high: "Top 3 today" (19sp wght 750) + "All tasks" (14sp bold primary)
+                Spacer(modifier = Modifier.height(14.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
+                        .height(36.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Top 3 today",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
+                        style = TextStyle(
+                            fontFamily = RobotoFlexFonts.Header19W750,
+                            fontSize = 19.sp,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            platformStyle = NoFontPaddingStyle
+                        ),
+                        maxLines = 1
                     )
                     Text(
                         text = "All tasks",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = TextStyle(
+                            fontFamily = RobotoFlexFonts.Bold14W700,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            platformStyle = NoFontPaddingStyle
+                        ),
+                        maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onOpenTasks)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
                     )
                 }
 
-                if (topTasks.isEmpty()) {
-                    Surface(
-                        onClick = onOpenTasks,
-                        shape = ExpressiveShapes.segmentedItemShape(0, 1),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 15.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Add,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Add your top 3 tasks for today",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        topTasks.forEachIndexed { index, task ->
+                // 4. Three rows, 52 high, 3 apart, side padding 18, corners 26 outer / 7 inner
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    for (slotIndex in 0 until 3) {
+                        val task = topTasks.getOrNull(slotIndex)
+                        val rowShape = ExpressiveShapes.segmentedItemShape(slotIndex, 3)
+                        if (task != null) {
                             HomeTaskRow(
                                 task = task,
-                                shape = ExpressiveShapes.segmentedItemShape(index, topTasks.size),
-                                reducedMotion = reducedMotion,
-                                onToggle = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleTask(task.id)
-                                }
+                                shape = rowShape,
+                                onToggle = { onToggleTask(task.id) }
+                            )
+                        } else {
+                            HomeAddTaskRow(
+                                shape = rowShape,
+                                onClick = onOpenTasks
                             )
                         }
                     }
                 }
-            }
 
-            // Single flexible space above favourites (eliminates big empty gaps between top cards)
-            Spacer(modifier = Modifier.weight(1f))
+                // 5. ONLY flexible space allowed
+                Spacer(modifier = Modifier.weight(1f))
 
-            // 4. Favourites Row (up to 6 shaped vector icons) + Swipe Hint
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+                // 6. Favourites row: SpaceBetween, items 72 wide, shape 64, icon 28, gap 5, label 12sp dim
                 if (favoriteApps.isNotEmpty()) {
-                    val badgeSize = when {
-                        favoriteApps.size >= 6 -> if (compactWidth) 44.dp else 48.dp
-                        favoriteApps.size == 5 -> if (compactWidth) 50.dp else 54.dp
-                        else -> if (compactWidth) 56.dp else 62.dp
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        favoriteApps.forEach { app ->
-                            val interaction = remember(app.packageName) { MutableInteractionSource() }
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .pressSquish(interaction, pressedScale = 0.91f)
-                                    .clickable(
-                                        interactionSource = interaction,
-                                        indication = null,
-                                        onClick = { onLaunchApp(app.packageName) }
-                                    ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                ShapedAppIcon(
-                                    packageName = app.packageName,
-                                    label = app.label,
-                                    category = app.category,
-                                    badgeSize = badgeSize
-                                )
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    HomeFavouritesRow(
+                        apps = favoriteApps,
+                        onLaunchApp = onLaunchApp
+                    )
                 }
 
+                // 7. Gap 8 + Swipe-up area 44 high (Chevron 20 + "Swipe up for apps" 12sp dim)
+                Spacer(modifier = Modifier.height(8.dp))
                 Column(
                     modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .clickable(onClick = onOpenDrawer)
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOpenDrawer
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = AppIcons.ChevronUp,
-                        contentDescription = "Open apps",
+                        contentDescription = "Swipe up for apps",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = "Swipe up for apps",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = TextStyle(
+                            fontFamily = RobotoFlexFonts.Label12W500,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            platformStyle = NoFontPaddingStyle
+                        ),
+                        maxLines = 1
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SlidingClockRow(
-    text: String,
-    color: androidx.compose.ui.graphics.Color,
-    fontSize: androidx.compose.ui.unit.TextUnit,
-    lineHeight: androidx.compose.ui.unit.TextUnit,
-    reducedMotion: Boolean
-) {
-    if (reducedMotion) {
-        Text(
-            text = text,
-            fontSize = fontSize,
-            lineHeight = lineHeight,
-            fontWeight = FontWeight.Black,
-            letterSpacing = (-5).sp,
-            color = color,
-            maxLines = 1
-        )
-    } else {
-        AnimatedContent(
-            targetState = text,
-            transitionSpec = {
-                (slideInVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    ),
-                    initialOffsetY = { it / 2 }
-                ) + fadeIn(tween(180))) togetherWith
-                    (slideOutVertically(
-                        animationSpec = tween(160),
-                        targetOffsetY = { -it / 2 }
-                    ) + fadeOut(tween(140)))
-            },
-            label = "clockDigits"
-        ) { target ->
-            Text(
-                text = target,
-                fontSize = fontSize,
-                lineHeight = lineHeight,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-5).sp,
-                color = color,
-                maxLines = 1
-            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun FocusHeroCard(
+private fun HomeFocusCard(
     session: FocusSessionState,
-    remainingMillis: Long,
+    focusRemainingMillis: Long,
     reducedMotion: Boolean,
-    onCardClick: () -> Unit,
-    onTogglePlayStop: () -> Unit
+    onToggleFocus: () -> Unit,
+    onOpenFocus: () -> Unit
 ) {
-    val cardInteraction = remember { MutableInteractionSource() }
-    val playInteraction = remember { MutableInteractionSource() }
-
-    val buttonCorner by animateDpAsState(
-        targetValue = if (session.isRunning) 20.dp else 36.dp,
-        animationSpec = if (reducedMotion) tween(0) else spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "focusButtonMorph"
-    )
-
-    val displayTime = if (session.isRunning) {
-        formatCountdown(remainingMillis)
-    } else {
-        String.format("%02d:00", session.workMinutes)
-    }
-
-    val subtitle = when {
-        session.isRunning && session.isBreakPhase -> "Break phase · Apps unlocked"
-        session.isRunning -> "Distracting apps paused"
-        else -> "${session.workMinutes} min focus, ${session.breakMinutes} min break"
-    }
-
+    val buttonInteraction = remember { MutableInteractionSource() }
     val progress = if (session.isRunning && session.totalPhaseDurationMillis > 0L) {
-        (1f - remainingMillis.toFloat() / session.totalPhaseDurationMillis.toFloat()).coerceIn(0f, 1f)
+        (1f - focusRemainingMillis.toFloat() / session.totalPhaseDurationMillis.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
+    val progressAlpha by animateFloatAsState(
+        targetValue = if (session.isRunning) 1f else 0f,
+        animationSpec = MotionTokens.FadeTween,
+        label = "focusProgressAlpha"
+    )
+
+    val titleText = when {
+        session.isRunning && session.isBreakPhase -> "Break"
+        else -> "Focus"
+    }
+    val timerText = if (session.isRunning) {
+        formatCountdown(focusRemainingMillis)
+    } else {
+        String.format("%02d:00", session.workMinutes)
+    }
+    val subtitleText = if (session.isRunning) {
+        if (session.isBreakPhase) "Take a breather · tap to stop" else "Deep focus · tap to stop"
+    } else {
+        "${session.workMinutes} min focus, ${session.breakMinutes} min break"
+    }
 
     Surface(
-        onClick = onCardClick,
-        interactionSource = cardInteraction,
         shape = ExpressiveShapes.FocusHeroCardShape,
         color = MaterialTheme.colorScheme.primaryContainer,
         modifier = Modifier
             .fillMaxWidth()
-            .pressSquish(cardInteraction, pressedScale = 0.97f)
+            .clip(ExpressiveShapes.FocusHeroCardShape)
+            .clickable(onClick = onOpenFocus)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(start = 22.dp, top = 18.dp, end = 18.dp, bottom = 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -471,56 +385,81 @@ private fun FocusHeroCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (session.isRunning && session.isBreakPhase) "Break" else "Focus",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                    )
-                    Text(
-                        text = displayTime,
-                        style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        text = titleText,
+                        style = TextStyle(
+                            fontFamily = RobotoFlexFonts.Bold15W700,
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            platformStyle = NoFontPaddingStyle
+                        ),
                         maxLines = 1
                     )
                     Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f),
+                        text = timerText,
+                        style = TextStyle(
+                            fontFamily = RobotoFlexFonts.Display56W850,
+                            fontSize = 56.sp,
+                            lineHeight = 60.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            platformStyle = NoFontPaddingStyle
+                        ),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = TextStyle(
+                            fontFamily = RobotoFlexFonts.Body13W400,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.82f),
+                            platformStyle = NoFontPaddingStyle
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
-
+                // Round button 84dp, primary, OUTLINED play/stop icon 36dp
                 Box(
                     modifier = Modifier
-                        .size(70.dp)
-                        .pressSquish(playInteraction, pressedScale = 0.91f)
-                        .clip(RoundedCornerShape(buttonCorner))
+                        .size(84.dp)
+                        .pressSquish(buttonInteraction)
+                        .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
                         .clickable(
-                            interactionSource = playInteraction,
+                            interactionSource = buttonInteraction,
                             indication = null,
-                            onClick = onTogglePlayStop
+                            onClick = onToggleFocus
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (session.isRunning) AppIcons.Stop else AppIcons.Play,
+                        imageVector = if (session.isRunning) AppIcons.StopOutlined else AppIcons.PlayOutlined,
                         contentDescription = if (session.isRunning) "Stop focus" else "Start focus",
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(36.dp)
                     )
                 }
             }
 
-            if (session.isRunning) {
-                LinearWavyProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f)
-                )
+            // Always reserve 6dp gap + 12dp height for the wavy progress bar
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(12.dp)
+                    .graphicsLayer { alpha = progressAlpha },
+                contentAlignment = Alignment.Center
+            ) {
+                if (session.isRunning || progressAlpha > 0.01f) {
+                    LinearWavyProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.22f),
+                        amplitude = { if (reducedMotion) 0f else 1f }
+                    )
+                }
             }
         }
     }
@@ -530,45 +469,47 @@ private fun FocusHeroCard(
 private fun HomeTaskRow(
     task: TaskItem,
     shape: androidx.compose.ui.graphics.Shape,
-    reducedMotion: Boolean,
     onToggle: () -> Unit
 ) {
-    val checkBg by animateColorAsState(
-        targetValue = if (task.isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer,
-        animationSpec = if (reducedMotion) tween(0) else tween(200),
-        label = "taskCheckBg"
+    val checkFill by animateColorAsState(
+        targetValue = if (task.isDone) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = MotionTokens.ColorTween,
+        label = "taskCheckFill"
     )
-    val checkCorner by animateDpAsState(
-        targetValue = if (task.isDone) 8.dp else 13.dp,
-        animationSpec = if (reducedMotion) tween(0) else spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "taskCheckCorner"
+    val textColor by animateColorAsState(
+        targetValue = if (task.isDone) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = MotionTokens.ColorTween,
+        label = "taskTextColor"
     )
 
     Surface(
-        onClick = onToggle,
         shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(shape)
+            .clickable(onClick = onToggle)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize()
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
-                    .clip(RoundedCornerShape(checkCorner))
-                    .background(checkBg)
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(checkFill)
                     .border(
-                        width = 1.8.dp,
-                        color = if (task.isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(checkCorner)
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(12.dp)
                     ),
                 contentAlignment = Alignment.Center
             ) {
@@ -581,20 +522,165 @@ private fun HomeTaskRow(
                     )
                 }
             }
-
+            Spacer(modifier = Modifier.width(14.dp))
             Text(
                 text = task.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (task.isDone) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                style = TextStyle(
+                    fontFamily = RobotoFlexFonts.Body16W500,
+                    fontSize = 16.sp,
+                    color = textColor,
+                    textDecoration = if (task.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                    platformStyle = NoFontPaddingStyle
+                ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeAddTaskRow(
+    shape: androidx.compose.ui.graphics.Shape,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(shape)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = "Add a task",
+                style = TextStyle(
+                    fontFamily = RobotoFlexFonts.Body16W500,
+                    fontSize = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    platformStyle = NoFontPaddingStyle
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeFavouritesRow(
+    apps: List<AppInfo>,
+    onLaunchApp: (String) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val itemWidth = if (apps.size <= 4) 72.dp else (346f / apps.size).dp
+    val badgeSize = if (apps.size <= 4) 64.dp else 54.dp
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        apps.forEachIndexed { index, app ->
+            val slot = index % 4
+            val (badgeShape, bgColor, iconColor) = when (slot) {
+                0 -> Triple(
+                    ExpressiveShapes.FavShape1,
+                    colors.primaryContainer,
+                    colors.onPrimaryContainer
+                )
+                1 -> Triple(
+                    ExpressiveShapes.FavShape2,
+                    colors.tertiaryContainer,
+                    colors.onTertiaryContainer
+                )
+                2 -> Triple(
+                    ExpressiveShapes.FavShape3,
+                    colors.secondaryContainer,
+                    colors.onSecondaryContainer
+                )
+                else -> Triple(
+                    ExpressiveShapes.FavShape4,
+                    colors.primaryContainer,
+                    colors.onPrimaryContainer
+                )
+            }
+
+            val glyph = remember(app.packageName, app.label, app.category) {
+                VectorAppIcons.resolve(app.packageName, app.label, app.category)
+            }
+            val interaction = remember { MutableInteractionSource() }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(itemWidth)
+                    .pressSquish(interaction)
+                    .combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = { onLaunchApp(app.packageName) }
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(badgeSize)
+                        .clip(badgeShape)
+                        .background(bgColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (glyph != null) {
+                        Icon(
+                            imageVector = glyph,
+                            contentDescription = app.label,
+                            tint = iconColor,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    } else {
+                        Text(
+                            text = app.label.take(1).uppercase(),
+                            style = TextStyle(
+                                fontFamily = RobotoFlexFonts.Header19W750,
+                                fontSize = 22.sp,
+                                color = iconColor,
+                                platformStyle = NoFontPaddingStyle
+                            )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(
+                    text = app.label,
+                    style = TextStyle(
+                        fontFamily = RobotoFlexFonts.Label12W500,
+                        fontSize = 12.sp,
+                        color = colors.onSurfaceVariant,
+                        platformStyle = NoFontPaddingStyle
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.focuslauncher.app.ui.components.VectorAppIcons
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,9 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Loads installed launchable apps off the main thread, listens for package install/remove
- * broadcasts, captures ApplicationInfo.category for vector icon matching, and resolves smart
- * default favourites (Phone, Messages, Camera, Notes — never alphabetical).
+ * Loads installed launchable apps off the main thread, pre-warms vector icon glyphs on IO,
+ * listens for package install/remove broadcasts, captures ApplicationInfo.category for vector
+ * icon matching, and resolves smart default favourites (Phone, Messages, Camera, Notes).
  */
 class AppRepository(context: Context) {
 
@@ -56,6 +57,10 @@ class AppRepository(context: Context) {
     fun refreshApps() {
         scope.launch {
             val apps = queryLaunchableApps()
+            // Pre-warm lazy vector glyphs on Dispatchers.IO so scrolling never builds ImageVectors
+            apps.forEach { app ->
+                VectorAppIcons.resolve(app.packageName, app.label, app.category)
+            }
             _installedApps.value = apps
         }
     }
@@ -173,7 +178,7 @@ class AppRepository(context: Context) {
                     l.contains("notes") || l == "keep" || l == "notepad"
             }
 
-            // Fallbacks if any of the 4 aren't installed on this device (Clock, Browser, Calculator, Files)
+            // Fallbacks if any of the 4 aren't installed on this device
             val fallbackMatchers: List<(AppInfo) -> Boolean> = listOf(
                 { it.label.lowercase().contains("clock") || it.packageName.lowercase().contains("deskclock") },
                 { it.label.lowercase().contains("chrome") || it.label.lowercase().contains("browser") || it.packageName.lowercase().contains("brave") },

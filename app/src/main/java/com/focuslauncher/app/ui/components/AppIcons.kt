@@ -3,12 +3,18 @@ package com.focuslauncher.app.ui.components
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.PathNode
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
  * Lightweight built-in vector icon set (zero external icon library dependency, keeps APK small).
+ * Includes crisp stroke-outlined icons for the Home Focus button and App Action Sheet.
  */
 object AppIcons {
 
@@ -29,29 +35,52 @@ object AppIcons {
         }.build()
     }
 
-    private fun androidx.compose.ui.graphics.vector.PathBuilder.parsePath(d: String) {
-        val nodes = androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toNodes()
+    private fun outlinedIcon(name: String, vararg paths: String, strokeWidth: Float = 1.9f): ImageVector {
+        return ImageVector.Builder(
+            name = name,
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            for (d in paths) {
+                path(
+                    fill = null,
+                    stroke = SolidColor(Color.Black),
+                    strokeLineWidth = strokeWidth,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                    pathFillType = PathFillType.NonZero
+                ) {
+                    parsePath(d)
+                }
+            }
+        }.build()
+    }
+
+    private fun PathBuilder.parsePath(d: String) {
+        val nodes = PathParser().parsePathString(d).toNodes()
         nodes.forEach { node ->
             when (node) {
-                is androidx.compose.ui.graphics.vector.PathNode.MoveTo -> moveTo(node.x, node.y)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeMoveTo -> moveToRelative(node.dx, node.dy)
-                is androidx.compose.ui.graphics.vector.PathNode.LineTo -> lineTo(node.x, node.y)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeLineTo -> lineToRelative(node.dx, node.dy)
-                is androidx.compose.ui.graphics.vector.PathNode.HorizontalTo -> horizontalLineTo(node.x)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeHorizontalTo -> horizontalLineToRelative(node.dx)
-                is androidx.compose.ui.graphics.vector.PathNode.VerticalTo -> verticalLineTo(node.y)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeVerticalTo -> verticalLineToRelative(node.dy)
-                is androidx.compose.ui.graphics.vector.PathNode.CurveTo -> curveTo(node.x1, node.y1, node.x2, node.y2, node.x3, node.y3)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeCurveTo -> curveToRelative(node.dx1, node.dy1, node.dx2, node.dy2, node.dx3, node.dy3)
-                is androidx.compose.ui.graphics.vector.PathNode.ReflectiveCurveTo -> reflectiveCurveTo(node.x1, node.y1, node.x2, node.y2)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeReflectiveCurveTo -> reflectiveCurveToRelative(node.dx1, node.dy1, node.dx2, node.dy2)
-                is androidx.compose.ui.graphics.vector.PathNode.QuadTo -> quadTo(node.x1, node.y1, node.x2, node.y2)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeQuadTo -> quadToRelative(node.dx1, node.dy1, node.dx2, node.dy2)
-                is androidx.compose.ui.graphics.vector.PathNode.ReflectiveQuadTo -> reflectiveQuadTo(node.x, node.y)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeReflectiveQuadTo -> reflectiveQuadToRelative(node.dx, node.dy)
-                is androidx.compose.ui.graphics.vector.PathNode.ArcTo -> arcTo(node.horizontalEllipseRadius, node.verticalEllipseRadius, node.theta, node.isMoreThanHalf, node.isPositiveArc, node.arcStartX, node.arcStartY)
-                is androidx.compose.ui.graphics.vector.PathNode.RelativeArcTo -> arcToRelative(node.horizontalEllipseRadius, node.verticalEllipseRadius, node.theta, node.isMoreThanHalf, node.isPositiveArc, node.arcStartDx, node.arcStartDy)
-                androidx.compose.ui.graphics.vector.PathNode.Close -> close()
+                is PathNode.MoveTo -> moveTo(node.x, node.y)
+                is PathNode.RelativeMoveTo -> moveToRelative(node.dx, node.dy)
+                is PathNode.LineTo -> lineTo(node.x, node.y)
+                is PathNode.RelativeLineTo -> lineToRelative(node.dx, node.dy)
+                is PathNode.HorizontalTo -> horizontalLineTo(node.x)
+                is PathNode.RelativeHorizontalTo -> horizontalLineToRelative(node.dx)
+                is PathNode.VerticalTo -> verticalLineTo(node.y)
+                is PathNode.RelativeVerticalTo -> verticalLineToRelative(node.dy)
+                is PathNode.CurveTo -> curveTo(node.x1, node.y1, node.x2, node.y2, node.x3, node.y3)
+                is PathNode.RelativeCurveTo -> curveToRelative(node.dx1, node.dy1, node.dx2, node.dy2, node.dx3, node.dy3)
+                is PathNode.ReflectiveCurveTo -> reflectiveCurveTo(node.x1, node.y1, node.x2, node.y2)
+                is PathNode.RelativeReflectiveCurveTo -> reflectiveCurveToRelative(node.dx1, node.dy1, node.dx2, node.dy2)
+                is PathNode.QuadTo -> quadTo(node.x1, node.y1, node.x2, node.y2)
+                is PathNode.RelativeQuadTo -> quadToRelative(node.dx1, node.dy1, node.dx2, node.dy2)
+                is PathNode.ReflectiveQuadTo -> reflectiveQuadTo(node.x, node.y)
+                is PathNode.RelativeReflectiveQuadTo -> reflectiveQuadToRelative(node.dx, node.dy)
+                is PathNode.ArcTo -> arcTo(node.horizontalEllipseRadius, node.verticalEllipseRadius, node.theta, node.isMoreThanHalf, node.isPositiveArc, node.arcStartX, node.arcStartY)
+                is PathNode.RelativeArcTo -> arcToRelative(node.horizontalEllipseRadius, node.verticalEllipseRadius, node.theta, node.isMoreThanHalf, node.isPositiveArc, node.arcStartDx, node.arcStartDy)
+                PathNode.Close -> close()
             }
         }
     }
@@ -84,4 +113,66 @@ object AppIcons {
     val Tasks by lazy { icon("Tasks", "M14,10H2v2h12V10zM14,6H2v2h12V6zM2,16h8v-2H2V16zM21.5,11.5L23,13l-6.99,7l-4.51,-4.5L13,14l3.01,3L21.5,11.5z") }
     val Info by lazy { icon("Info", "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10s10,-4.48 10,-10S17.52,2 12,2zM13,17h-2v-6h2V17zM13,9h-2V7h2V9z") }
     val Bolt by lazy { icon("Bolt", "M11,21h-1l1,-7H7.5c-0.88,0 -0.33,-0.75 -0.31,-0.78C8.48,10.94 10.42,7.54 13.01,3h1l-1,7h3.51c0.4,0 0.62,0.19 0.4,0.66C12.97,17.55 11,21 11,21z") }
+
+    // Outlined icons for Home Focus button and App Long-Press Menu
+    val PlayOutlined by lazy {
+        outlinedIcon("PlayOutlined", "M8,5.5 L19,12 L8,18.5 Z", strokeWidth = 2.1f)
+    }
+    val StopOutlined by lazy {
+        outlinedIcon("StopOutlined", "M7,7 H17 V17 H7 Z", strokeWidth = 2.1f)
+    }
+    val StarOutlined by lazy {
+        outlinedIcon(
+            "StarOutlined",
+            "M12,3 L14.7,8.5 L20.8,9.4 L16.4,13.7 L17.4,19.8 L12,16.9 L6.6,19.8 L7.6,13.7 L3.2,9.4 L9.3,8.5 Z"
+        )
+    }
+    val LockOutlined by lazy {
+        outlinedIcon(
+            "LockOutlined",
+            "M6,11 H18 V20 H6 Z",
+            "M8.5,11 V7.5 A3.5,3.5 0 0 1 15.5,7.5 V11",
+            "M12,14.5 V16.5"
+        )
+    }
+    val ShieldOutlined by lazy {
+        outlinedIcon(
+            "ShieldOutlined",
+            "M12,3 L5,6 V11.5 C5,16 8,19.5 12,21 C16,19.5 19,16 19,11.5 V6 Z"
+        )
+    }
+    val TimerOutlined by lazy {
+        outlinedIcon(
+            "TimerOutlined",
+            "M12,4 A8,8 0 1 1 11.99,4 Z",
+            "M12,8 V12 L15,14"
+        )
+    }
+    val EyeOffOutlined by lazy {
+        outlinedIcon(
+            "EyeOffOutlined",
+            "M3,3 L21,21",
+            "M10.6,10.6 A2,2 0 0 0 13.4,13.4",
+            "M9.4,5.3 A9.7,9.7 0 0 1 12,5 C16.5,5 20.1,8.1 21,12 C20.6,13.6 19.7,15.1 18.5,16.2",
+            "M6.5,6.5 C4.7,7.8 3.5,9.7 3,12 C3.9,15.9 7.5,19 12,19 C13.5,19 14.9,18.6 16.2,17.9"
+        )
+    }
+    val InfoOutlined by lazy {
+        outlinedIcon(
+            "InfoOutlined",
+            "M12,3 A9,9 0 1 1 11.99,3 Z",
+            "M12,11 V16",
+            "M12,8 V8.1"
+        )
+    }
+    val DeleteOutlined by lazy {
+        outlinedIcon(
+            "DeleteOutlined",
+            "M4,7 H20",
+            "M9,4 H15 V7 H9 Z",
+            "M6.5,7 L7.5,19.5 C7.6,20.3 8.2,21 9,21 H15 C15.8,21 16.4,20.3 16.5,19.5 L17.5,7",
+            "M10,11 V17",
+            "M14,11 V17"
+        )
+    }
 }

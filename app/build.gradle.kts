@@ -25,8 +25,8 @@ android {
         applicationId = "com.focuslauncher.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.1.0"
+        versionCode = 4
+        versionName = "2.2.0"
 
         vectorDrawables {
             useSupportLibrary = false
@@ -70,7 +70,7 @@ android {
 
     buildFeatures {
         compose = true
-        buildConfig = false
+        buildConfig = true
         resValues = false
     }
 

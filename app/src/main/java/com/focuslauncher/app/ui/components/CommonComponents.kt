@@ -1,9 +1,7 @@
 package com.focuslauncher.app.ui.components
 
 import android.content.pm.ApplicationInfo
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
@@ -44,11 +42,12 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
+import com.focuslauncher.app.ui.theme.MotionTokens
 import com.focuslauncher.app.ui.theme.rememberPackageShape
 
 /**
- * Tactile spring squish to ~93% on press, running purely in graphicsLayer (no relayout).
- * Disabled automatically in Lite Mode or when system animations are off.
+ * Tactile spring squish to ~93% on press using unified MotionTokens.SheetSpring (0.85f, 300f),
+ * running purely in graphicsLayer (no relayout).
  */
 fun Modifier.pressSquish(
     interactionSource: InteractionSource,
@@ -60,10 +59,7 @@ fun Modifier.pressSquish(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
+        animationSpec = MotionTokens.SheetSpring,
         label = "pressSquish"
     )
     this.graphicsLayer {
@@ -74,8 +70,7 @@ fun Modifier.pressSquish(
 
 /**
  * Renders an original single-style vector glyph from VectorAppIcons inside a deterministic
- * MaterialShapes tonal badge (Cookie9Sided, Clover4Leaf, Circle, or Sunny).
- * Falls back to a clean first-letter monogram ONLY as an absolute last resort.
+ * pre-cached polar shape badge.
  */
 @Composable
 fun ShapedAppIcon(
@@ -125,7 +120,7 @@ fun ShapedAppIcon(
 }
 
 /**
- * Shared expressive screen header matching Mockup 4 ("← Your colour") across sub-screens.
+ * Shared expressive screen header across sub-screens.
  */
 @Composable
 fun ExpressiveScreenHeader(

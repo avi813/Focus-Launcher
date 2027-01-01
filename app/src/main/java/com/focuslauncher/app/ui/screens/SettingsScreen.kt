@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.focuslauncher.app.BuildConfig
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.ThemeMode
 import com.focuslauncher.app.ui.PermissionStatus
@@ -98,7 +99,6 @@ fun SettingsScreen(
         // Appearance & Drawer Section
         SectionLabel("Appearance & Drawer")
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            // Colour selector row
             Surface(
                 onClick = onOpenColorSelector,
                 shape = ExpressiveShapes.segmentedItemShape(0, 4),
@@ -133,7 +133,6 @@ fun SettingsScreen(
                 }
             }
 
-            // Theme mode connected button group
             Surface(
                 shape = ExpressiveShapes.segmentedItemShape(1, 4),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -174,7 +173,6 @@ fun SettingsScreen(
                 }
             }
 
-            // Show hidden apps toggle (moved out of App Drawer header)
             SegmentedSwitchRow(
                 title = "Show hidden apps in drawer",
                 subtitle = if (settings.hiddenPackages.isEmpty()) {
@@ -187,7 +185,6 @@ fun SettingsScreen(
                 onCheckedChange = onSetShowHiddenApps
             )
 
-            // Lite mode toggle
             SegmentedSwitchRow(
                 title = "Lite mode",
                 subtitle = "Reduces spring animations for maximum speed on budget phones",
@@ -346,6 +343,16 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // App Version Footer
+        Text(
+            text = "Focus Launcher v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 4.dp)
+        )
 
         Spacer(modifier = Modifier.height(12.dp))
     }

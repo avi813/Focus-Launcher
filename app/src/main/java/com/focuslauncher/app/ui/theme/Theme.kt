@@ -4,6 +4,8 @@ import android.app.Activity
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,15 +25,64 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.focuslauncher.app.R
 import com.focuslauncher.app.data.AccentPresets
 import com.focuslauncher.app.data.ThemeMode
 
 val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/**
+ * Unified calm, continuous motion tokens used across the entire launcher.
+ * - Drawer, bottom sheets, long-press window, and screen changes: spring(0.85f, 300f)
+ * - Fades and colour changes: 300ms tween with FastOutSlowInEasing
+ */
+object MotionTokens {
+    val SheetSpring = spring<Float>(dampingRatio = 0.85f, stiffness = 300f)
+    val ScreenSlideSpring = spring<IntOffset>(dampingRatio = 0.85f, stiffness = 300f)
+    val FadeTween = tween<Float>(durationMillis = 300, easing = FastOutSlowInEasing)
+    val ColorTween = tween<Color>(durationMillis = 300, easing = FastOutSlowInEasing)
+}
+
+/**
+ * Pre-cached Roboto Flex variable font families (res/font/roboto_flex.ttf) with exact
+ * wght and opsz variation axes so FontFamily instances are never allocated during scrolling
+ * or recomposition.
+ */
+object RobotoFlexFonts {
+    private fun flex(wght: Int, opszSp: Float): FontFamily = FontFamily(
+        Font(
+            resId = R.font.roboto_flex,
+            weight = FontWeight(wght.coerceIn(1, 1000)),
+            variationSettings = FontVariation.Settings(
+                FontVariation.weight(wght.coerceIn(1, 1000)),
+                FontVariation.opticalSizing(opszSp.sp)
+            )
+        )
+    )
+
+    val Clock128W900 by lazy { flex(wght = 900, opszSp = 128f) }
+    val Display56W850 by lazy { flex(wght = 850, opszSp = 56f) }
+    val Header19W750 by lazy { flex(wght = 750, opszSp = 19f) }
+    val Bold15W700 by lazy { flex(wght = 700, opszSp = 15f) }
+    val Bold14W700 by lazy { flex(wght = 700, opszSp = 14f) }
+    val Body18W500 by lazy { flex(wght = 500, opszSp = 18f) }
+    val Body16W500 by lazy { flex(wght = 500, opszSp = 16f) }
+    val Body13W400 by lazy { flex(wght = 400, opszSp = 13f) }
+    val Label12W500 by lazy { flex(wght = 500, opszSp = 12f) }
+    val Title22W750 by lazy { flex(wght = 750, opszSp = 22f) }
+}
+
+val NoFontPaddingStyle = PlatformTextStyle(includeFontPadding = false)
 
 val FocusShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
@@ -45,89 +96,104 @@ val FocusTypography = Typography(
     displayLarge = TextStyle(
         fontWeight = FontWeight.Black,
         fontSize = 128.sp,
-        lineHeight = 112.sp,
-        letterSpacing = (-5.0).sp
+        lineHeight = 110.sp,
+        letterSpacing = (-5.8).sp,
+        platformStyle = NoFontPaddingStyle
     ),
     displayMedium = TextStyle(
         fontWeight = FontWeight.ExtraBold,
         fontSize = 56.sp,
         lineHeight = 60.sp,
-        letterSpacing = (-1.5).sp
+        letterSpacing = (-1.5).sp,
+        platformStyle = NoFontPaddingStyle
     ),
     displaySmall = TextStyle(
         fontWeight = FontWeight.Black,
         fontSize = 48.sp,
         lineHeight = 52.sp,
-        letterSpacing = (-1.5).sp
+        letterSpacing = (-1.5).sp,
+        platformStyle = NoFontPaddingStyle
     ),
     headlineLarge = TextStyle(
         fontWeight = FontWeight.ExtraBold,
         fontSize = 36.sp,
         lineHeight = 40.sp,
-        letterSpacing = (-0.8).sp
+        letterSpacing = (-0.8).sp,
+        platformStyle = NoFontPaddingStyle
     ),
     headlineMedium = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 26.sp,
         lineHeight = 32.sp,
-        letterSpacing = (-0.4).sp
+        letterSpacing = (-0.4).sp,
+        platformStyle = NoFontPaddingStyle
     ),
     headlineSmall = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 22.sp,
-        lineHeight = 28.sp
+        lineHeight = 28.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 26.sp
+        lineHeight = 26.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 17.sp,
-        lineHeight = 22.sp
+        lineHeight = 22.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     titleSmall = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 18.sp
+        lineHeight = 18.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 16.sp,
-        lineHeight = 22.sp
+        lineHeight = 22.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 20.sp
+        lineHeight = 20.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     bodySmall = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 16.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     labelLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 20.sp
+        lineHeight = 20.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     labelMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 16.sp,
+        platformStyle = NoFontPaddingStyle
     ),
     labelSmall = TextStyle(
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp
+        lineHeight = 14.sp,
+        platformStyle = NoFontPaddingStyle
     )
 )
 
 @Composable
 private fun animateColorScheme(target: ColorScheme, animate: Boolean): ColorScheme {
     if (!animate) return target
-    val spec = tween<Color>(durationMillis = 280)
+    val spec = MotionTokens.ColorTween
     return target.copy(
         primary = animateColorAsState(target.primary, spec, label = "primary").value,
         onPrimary = animateColorAsState(target.onPrimary, spec, label = "onPrimary").value,

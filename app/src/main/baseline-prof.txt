@@ -4,7 +4,7 @@ HSPLcom/focuslauncher/app/ui/MainViewModel;-><init>(Landroid/app/Application;)V
 HSPLcom/focuslauncher/app/data/AppRepository;->refreshApps()V
 HSPLcom/focuslauncher/app/data/FocusRepository;->getSettingsFlow()Lkotlinx/coroutines/flow/Flow;
 HSPLcom/focuslauncher/app/ui/theme/ExpressiveColorEngine;->buildColorScheme(ILcom/focuslauncher/app/data/ThemeMode;Z)Landroidx/compose/material3/ColorScheme;
-HSPLcom/focuslauncher/app/ui/theme/ExpressiveShapes;->shapeForPackage(Ljava/lang/String;Landroidx/compose/runtime/Composer;I)Landroidx/compose/ui/graphics/Shape;
+HSPLcom/focuslauncher/app/ui/theme/PolarPetalShape;->createOutline-Pq9zytI(JLandroidx/compose/ui/unit/LayoutDirection;Landroidx/compose/ui/unit/Density;)Landroidx/compose/ui/graphics/Outline;
 HSPLcom/focuslauncher/app/ui/components/VectorAppIcons;->resolve(Ljava/lang/String;Ljava/lang/String;I)Landroidx/compose/ui/graphics/vector/ImageVector;
 HSPLcom/focuslauncher/app/service/FocusGuardAccessibilityService;->onAccessibilityEvent(Landroid/view/accessibility/AccessibilityEvent;)V
 HSPLcom/focuslauncher/app/service/GuardEngine;->evaluate(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Lcom/focuslauncher/app/data/UsageStatsHelper;)Lcom/focuslauncher/app/data/GuardDecision;

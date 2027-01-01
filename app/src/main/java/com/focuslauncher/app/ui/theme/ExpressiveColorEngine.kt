@@ -10,7 +10,7 @@ import com.focuslauncher.app.data.AccentPresets
 import com.focuslauncher.app.data.ThemeMode
 
 /**
- * Palette bundle for the native-View AccessibilityService overlay so App Lock, Focus Mode,
+ * Palette bundle for the AccessibilityService overlay so App Lock, Focus Mode,
  * Daily Limits, and the 5-Second Pause always match the user's chosen accent color & theme.
  */
 data class OverlayPalette(
@@ -84,7 +84,7 @@ object ExpressiveColorEngine {
                 surface = Color(0xFF0F0D14),
                 onSurface = Color(0xFFEFEDF3),
                 surfaceVariant = Color(0xFF2C2839),
-                onSurfaceVariant = Color(0xFFB8B2C8),
+                onSurfaceVariant = Color(0xFFBDB8CA),
                 surfaceContainerLowest = Color(0xFF0A080E),
                 surfaceContainerLow = Color(0xFF15131C),
                 surfaceContainer = Color(0xFF1F1C28),
@@ -118,53 +118,37 @@ object ExpressiveColorEngine {
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(seedArgb, hsl)
         val hue = hsl[0]
-        // Expressive contrasting tertiary (+85 degrees: e.g., Violet -> Rose Pink, Coral -> Teal, Ocean -> Amber)
-        val tertiaryHue = (hue + 85f) % 360f
-
-        val primary = hslColor(hue, 0.92f, 0.84f)
-        val onPrimary = hslColor(hue, 0.56f, 0.19f)
-        val primaryContainer = hslColor(hue, 0.48f, 0.43f)
-        val onPrimaryContainer = hslColor(hue, 0.85f, 0.96f)
-
-        val secondary = hslColor(hue, 0.34f, 0.80f)
-        val onSecondary = hslColor(hue, 0.35f, 0.18f)
-        val secondaryContainer = hslColor(hue, 0.27f, 0.28f)
-        val onSecondaryContainer = hslColor(hue, 0.45f, 0.94f)
-
-        val tertiary = hslColor(tertiaryHue, 0.95f, 0.83f)
-        val onTertiary = hslColor(tertiaryHue, 0.65f, 0.18f)
-        val tertiaryContainer = hslColor(tertiaryHue, 0.95f, 0.81f)
-        val onTertiaryContainer = hslColor(tertiaryHue, 0.72f, 0.16f)
+        val tertiaryHue = (hue + 92f) % 360f
 
         return darkColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = secondary,
-            onSecondary = onSecondary,
-            secondaryContainer = secondaryContainer,
-            onSecondaryContainer = onSecondaryContainer,
-            tertiary = tertiary,
-            onTertiary = onTertiary,
-            tertiaryContainer = tertiaryContainer,
-            onTertiaryContainer = onTertiaryContainer,
+            primary = hslColor(hue, 0.92f, 0.84f),
+            onPrimary = hslColor(hue, 0.62f, 0.18f),
+            primaryContainer = hslColor(hue, 0.50f, 0.41f),
+            onPrimaryContainer = hslColor(hue, 0.95f, 0.96f),
+            secondary = hslColor(hue, 0.34f, 0.80f),
+            onSecondary = hslColor(hue, 0.38f, 0.18f),
+            secondaryContainer = hslColor(hue, 0.28f, 0.28f),
+            onSecondaryContainer = hslColor(hue, 0.60f, 0.94f),
+            tertiary = hslColor(tertiaryHue, 0.92f, 0.84f),
+            onTertiary = hslColor(tertiaryHue, 0.72f, 0.17f),
+            tertiaryContainer = hslColor(tertiaryHue, 0.92f, 0.82f),
+            onTertiaryContainer = hslColor(tertiaryHue, 0.72f, 0.16f),
             error = Color(0xFFFFB4AB),
             onError = Color(0xFF690005),
             errorContainer = Color(0xFF93000A),
             onErrorContainer = Color(0xFFFFDAD6),
-            background = hslColor(hue, 0.22f, 0.065f),
-            onBackground = hslColor(hue, 0.18f, 0.94f),
-            surface = hslColor(hue, 0.22f, 0.065f),
-            onSurface = hslColor(hue, 0.18f, 0.94f),
-            surfaceVariant = hslColor(hue, 0.20f, 0.19f),
-            onSurfaceVariant = hslColor(hue, 0.16f, 0.74f),
-            surfaceContainerLowest = hslColor(hue, 0.24f, 0.045f),
+            background = hslColor(hue, 0.22f, 0.06f),
+            onBackground = Color(0xFFEFEDF3),
+            surface = hslColor(hue, 0.22f, 0.06f),
+            onSurface = Color(0xFFEFEDF3),
+            surfaceVariant = hslColor(hue, 0.18f, 0.19f),
+            onSurfaceVariant = Color(0xFFBDB8CA),
+            surfaceContainerLowest = hslColor(hue, 0.24f, 0.04f),
             surfaceContainerLow = hslColor(hue, 0.20f, 0.09f),
-            surfaceContainer = hslColor(hue, 0.19f, 0.135f),
-            surfaceContainerHigh = hslColor(hue, 0.19f, 0.19f),
+            surfaceContainer = hslColor(hue, 0.18f, 0.13f),
+            surfaceContainerHigh = hslColor(hue, 0.18f, 0.19f),
             surfaceContainerHighest = hslColor(hue, 0.18f, 0.24f),
-            outline = hslColor(hue, 0.14f, 0.46f),
+            outline = hslColor(hue, 0.16f, 0.45f),
             outlineVariant = hslColor(hue, 0.18f, 0.23f)
         )
     }
@@ -173,62 +157,50 @@ object ExpressiveColorEngine {
         val hsl = FloatArray(3)
         ColorUtils.colorToHSL(seedArgb, hsl)
         val hue = hsl[0]
-        val tertiaryHue = (hue + 85f) % 360f
-
-        val primary = hslColor(hue, 0.65f, 0.42f)
-        val onPrimary = Color.White
-        val primaryContainer = hslColor(hue, 0.78f, 0.87f)
-        val onPrimaryContainer = hslColor(hue, 0.65f, 0.16f)
-
-        val secondary = hslColor(hue, 0.30f, 0.38f)
-        val onSecondary = Color.White
-        val secondaryContainer = hslColor(hue, 0.42f, 0.88f)
-        val onSecondaryContainer = hslColor(hue, 0.45f, 0.18f)
-
-        val tertiary = hslColor(tertiaryHue, 0.68f, 0.42f)
-        val onTertiary = Color.White
-        val tertiaryContainer = hslColor(tertiaryHue, 0.90f, 0.85f)
-        val onTertiaryContainer = hslColor(tertiaryHue, 0.70f, 0.16f)
+        val tertiaryHue = (hue + 92f) % 360f
 
         return lightColorScheme(
-            primary = primary,
-            onPrimary = onPrimary,
-            primaryContainer = primaryContainer,
-            onPrimaryContainer = onPrimaryContainer,
-            secondary = secondary,
-            onSecondary = onSecondary,
-            secondaryContainer = secondaryContainer,
-            onSecondaryContainer = onSecondaryContainer,
-            tertiary = tertiary,
-            onTertiary = onTertiary,
-            tertiaryContainer = tertiaryContainer,
-            onTertiaryContainer = onTertiaryContainer,
+            primary = hslColor(hue, 0.56f, 0.40f),
+            onPrimary = Color.White,
+            primaryContainer = hslColor(hue, 0.88f, 0.89f),
+            onPrimaryContainer = hslColor(hue, 0.65f, 0.18f),
+            secondary = hslColor(hue, 0.30f, 0.42f),
+            onSecondary = Color.White,
+            secondaryContainer = hslColor(hue, 0.50f, 0.90f),
+            onSecondaryContainer = hslColor(hue, 0.45f, 0.20f),
+            tertiary = hslColor(tertiaryHue, 0.62f, 0.40f),
+            onTertiary = Color.White,
+            tertiaryContainer = hslColor(tertiaryHue, 0.92f, 0.88f),
+            onTertiaryContainer = hslColor(tertiaryHue, 0.72f, 0.18f),
             error = Color(0xFFBA1A1A),
             onError = Color.White,
             errorContainer = Color(0xFFFFDAD6),
             onErrorContainer = Color(0xFF410002),
-            background = hslColor(hue, 0.35f, 0.97f),
-            onBackground = hslColor(hue, 0.25f, 0.11f),
-            surface = hslColor(hue, 0.35f, 0.97f),
-            onSurface = hslColor(hue, 0.25f, 0.11f),
-            surfaceVariant = hslColor(hue, 0.24f, 0.88f),
-            onSurfaceVariant = hslColor(hue, 0.18f, 0.34f),
+            background = hslColor(hue, 0.30f, 0.97f),
+            onBackground = Color(0xFF1A1722),
+            surface = hslColor(hue, 0.30f, 0.97f),
+            onSurface = Color(0xFF1A1722),
+            surfaceVariant = hslColor(hue, 0.22f, 0.90f),
+            onSurfaceVariant = Color(0xFF4C4659),
             surfaceContainerLowest = Color.White,
-            surfaceContainerLow = hslColor(hue, 0.30f, 0.945f),
-            surfaceContainer = hslColor(hue, 0.28f, 0.92f),
-            surfaceContainerHigh = hslColor(hue, 0.26f, 0.89f),
-            surfaceContainerHighest = hslColor(hue, 0.24f, 0.85f),
-            outline = hslColor(hue, 0.14f, 0.50f),
+            surfaceContainerLow = hslColor(hue, 0.28f, 0.95f),
+            surfaceContainer = hslColor(hue, 0.25f, 0.92f),
+            surfaceContainerHigh = hslColor(hue, 0.24f, 0.88f),
+            surfaceContainerHighest = hslColor(hue, 0.24f, 0.84f),
+            outline = hslColor(hue, 0.15f, 0.48f),
             outlineVariant = hslColor(hue, 0.20f, 0.80f)
         )
     }
 
-    fun resolveOverlayPalette(seedArgb: Int, mode: ThemeMode): OverlayPalette {
-        val scheme = buildColorScheme(seedArgb, mode, systemDark = true)
-        val bg = scheme.background.toArgb()
-        val scrim = (bg and 0x00FFFFFF) or (0xF2 shl 24)
+    fun buildOverlayPalette(seedArgb: Int, mode: ThemeMode, systemDark: Boolean): OverlayPalette {
+        val scheme = buildColorScheme(seedArgb, mode, systemDark)
+        val useDark = when (mode) {
+            ThemeMode.SYSTEM -> systemDark
+            ThemeMode.LIGHT -> false
+            ThemeMode.DARK, ThemeMode.PURE_BLACK -> true
+        }
         return OverlayPalette(
-            scrimColor = scrim,
+            scrimColor = if (useDark) 0xF00B0910.toInt() else 0xF0F6F3FC.toInt(),
             cardColor = scheme.surfaceContainerLow.toArgb(),
             primaryColor = scheme.primary.toArgb(),
             onPrimaryColor = scheme.onPrimary.toArgb(),
