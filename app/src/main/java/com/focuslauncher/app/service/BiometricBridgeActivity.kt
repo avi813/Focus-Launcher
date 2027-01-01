@@ -2,6 +2,7 @@ package com.focuslauncher.app.service
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -9,27 +10,32 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 
 /**
- * Lightweight transparent Activity used to display Android's system BiometricPrompt
- * when unlocking an app from the TYPE_ACCESSIBILITY_OVERLAY.
+ * Transparent Activity used to display Android's system BiometricPrompt
+ * without triggering a lock-screen flicker loop in FocusGuardAccessibilityService.
  */
 class BiometricBridgeActivity : FragmentActivity() {
+
+    private var targetPackage: String = ""
+    private var resultDelivered: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
+        targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
         val appLabel = intent.getStringExtra(EXTRA_APP_LABEL).orEmpty().ifBlank { "App" }
 
         if (targetPackage.isBlank()) {
-            finish()
+            deliverAndFinish(false)
             return
         }
+
+        GuardEngine.biometricInProgress = true
 
         val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
             BiometricManager.Authenticators.BIOMETRIC_WEAK
         val biometricManager = BiometricManager.from(this)
         if (biometricManager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
-            finish()
+            deliverAndFinish(false)
             return
         }
 
@@ -40,14 +46,13 @@ class BiometricBridgeActivity : FragmentActivity() {
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     super.onAuthenticationSucceeded(result)
-                    GuardEngine.markUnlockedForSession(targetPackage)
-                    GuardEngine.onBiometricUnlocked?.invoke(targetPackage)
-                    finish()
+                    GuardEngine.markUnlockedForCurrentUse(targetPackage)
+                    deliverAndFinish(true)
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
-                    finish()
+                    deliverAndFinish(false)
                 }
 
                 override fun onAuthenticationFailed() {
@@ -66,6 +71,28 @@ class BiometricBridgeActivity : FragmentActivity() {
         prompt.authenticate(promptInfo)
     }
 
+    override fun onDestroy() {
+        if (!resultDelivered) {
+            GuardEngine.biometricInProgress = false
+            GuardEngine.onBiometricResult?.invoke(targetPackage, false)
+        }
+        super.onDestroy()
+    }
+
+    private fun deliverAndFinish(succeeded: Boolean) {
+        if (resultDelivered) return
+        resultDelivered = true
+        GuardEngine.biometricInProgress = false
+        GuardEngine.onBiometricResult?.invoke(targetPackage, succeeded)
+        finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
     companion object {
         const val EXTRA_TARGET_PACKAGE = "extra_target_package"
         const val EXTRA_APP_LABEL = "extra_app_label"
@@ -74,7 +101,11 @@ class BiometricBridgeActivity : FragmentActivity() {
             return Intent(context, BiometricBridgeActivity::class.java).apply {
                 putExtra(EXTRA_TARGET_PACKAGE, packageName)
                 putExtra(EXTRA_APP_LABEL, appLabel)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
             }
         }
     }

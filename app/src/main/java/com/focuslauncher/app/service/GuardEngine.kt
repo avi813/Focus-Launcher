@@ -1,6 +1,7 @@
 package com.focuslauncher.app.service
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.media.AudioManager
 import android.telecom.TelecomManager
 import com.focuslauncher.app.data.BlockSchedule
@@ -25,17 +26,22 @@ object GuardEngine {
         "com.google.android.dialer",
         "com.android.dialer",
         "com.android.emergency",
-        "com.android.contacts",
         "com.miui.home",
         "com.google.android.inputmethod.latin",
-        "com.android.inputmethod.latin"
+        "com.android.inputmethod.latin",
+        "android"
     )
 
     private const val SYSTEM_SETTINGS_PACKAGE = "com.android.settings"
-    private const val PAUSE_GRACE_MILLIS = 10L * 60_000L // 10 minutes grace after 5s pause
+    private const val PAUSE_GRACE_MILLIS = 10L * 60_000L
 
-    // Packages unlocked in the current screen-on session (cleared on ACTION_SCREEN_OFF)
-    private val sessionUnlockedPackages = ConcurrentHashMap.newKeySet<String>()
+    // Currently unlocked foreground app (cleared when user truly leaves the app OR screen turns off)
+    @Volatile
+    private var activeUnlockedPackage: String? = null
+
+    // Prevents AccessibilityService from reacting while BiometricBridgeActivity is foregrounded
+    @Volatile
+    var biometricInProgress: Boolean = false
 
     // Packages that passed the 5-second pause recently (packageName -> expiryMillis)
     private val pauseGraceUntil = ConcurrentHashMap<String, Long>()
@@ -45,10 +51,21 @@ object GuardEngine {
     var latestSettings: LauncherSettings = LauncherSettings()
 
     @Volatile
-    var onBiometricUnlocked: ((String) -> Unit)? = null
+    var onBiometricResult: ((packageName: String, succeeded: Boolean) -> Unit)? = null
 
-    fun markUnlockedForSession(packageName: String) {
-        sessionUnlockedPackages.add(packageName)
+    fun markUnlockedForCurrentUse(packageName: String) {
+        activeUnlockedPackage = packageName
+    }
+
+    /**
+     * Called ONLY when a real user app (or Focus Launcher MainActivity) enters the foreground.
+     * Clears the active unlock if the user genuinely switched away from the unlocked app.
+     */
+    fun onRealForegroundAppChanged(newPackageName: String?) {
+        val unlocked = activeUnlockedPackage
+        if (unlocked != null && newPackageName != unlocked) {
+            activeUnlockedPackage = null
+        }
     }
 
     fun grantPauseGrace(packageName: String) {
@@ -56,8 +73,9 @@ object GuardEngine {
     }
 
     fun onScreenOff() {
-        sessionUnlockedPackages.clear()
+        activeUnlockedPackage = null
         pauseGraceUntil.clear()
+        biometricInProgress = false
     }
 
     fun isNeverBlockPackage(context: Context, packageName: String): Boolean {
@@ -84,10 +102,26 @@ object GuardEngine {
             mode == AudioManager.MODE_IN_COMMUNICATION
     }
 
+    /**
+     * Computes remaining daily limit milliseconds for an app that is allowed right now,
+     * so FocusGuardAccessibilityService can schedule a single delayed block callback (zero polling).
+     */
+    fun remainingDailyLimitMillis(
+        packageName: String,
+        usageStatsHelper: UsageStatsHelper
+    ): Long? {
+        val limitMinutes = latestSettings.dailyLimitsMinutes[packageName] ?: return null
+        if (limitMinutes <= 0 || !usageStatsHelper.hasUsageAccess()) return null
+        val limitMillis = limitMinutes * 60_000L
+        val usedMillis = usageStatsHelper.getTodayForegroundMillisForPackage(packageName)
+        return (limitMillis - usedMillis).coerceAtLeast(0L)
+    }
+
     fun evaluate(
         context: Context,
         packageName: String,
         appLabel: String,
+        appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
         usageStatsHelper: UsageStatsHelper
     ): GuardDecision? {
         if (packageName.isBlank()) return null
@@ -105,18 +139,20 @@ object GuardEngine {
             return GuardDecision(
                 packageName = packageName,
                 appLabel = appLabel,
+                appCategory = appCategory,
                 reason = GuardBlockReason.FOCUS_MODE,
                 detail = "Focus session in progress (~${remainingMin} min left)."
             )
         }
 
-        // 2. Scheduled Blocking active (e.g., Study Hours) blocks distracting apps
+        // 2. Scheduled Blocking active blocks distracting apps
         if (isDistracting) {
             val activeSchedule = findActiveSchedule(settings.schedules)
             if (activeSchedule != null) {
                 return GuardDecision(
                     packageName = packageName,
                     appLabel = appLabel,
+                    appCategory = appCategory,
                     reason = GuardBlockReason.SCHEDULED_BLOCK,
                     detail = "Blocked by schedule: ${activeSchedule.name} (${formatMinute(activeSchedule.startMinuteOfDay)}–${formatMinute(activeSchedule.endMinuteOfDay)})."
                 )
@@ -127,11 +163,12 @@ object GuardEngine {
         val limitMinutes = settings.dailyLimitsMinutes[packageName]
         if (limitMinutes != null && limitMinutes > 0 && usageStatsHelper.hasUsageAccess()) {
             val usedMillis = usageStatsHelper.getTodayForegroundMillisForPackage(packageName)
-            val usedMinutes = usedMillis / 60_000L
-            if (usedMinutes >= limitMinutes) {
+            if (usedMillis >= limitMinutes * 60_000L) {
+                val usedMinutes = usedMillis / 60_000L
                 return GuardDecision(
                     packageName = packageName,
                     appLabel = appLabel,
+                    appCategory = appCategory,
                     reason = GuardBlockReason.DAILY_LIMIT_REACHED,
                     detail = "You reached your ${limitMinutes}m daily limit (${usedMinutes}m used today)."
                 )
@@ -141,10 +178,11 @@ object GuardEngine {
         // 4. App Lock (locked apps + optional System Settings lock)
         val isLockedTarget = settings.lockedPackages.contains(packageName) ||
             (settings.lockSystemSettings && packageName == SYSTEM_SETTINGS_PACKAGE)
-        if (isLockedTarget && settings.hasPasswordSet && !sessionUnlockedPackages.contains(packageName)) {
+        if (isLockedTarget && settings.hasPasswordSet && activeUnlockedPackage != packageName) {
             return GuardDecision(
                 packageName = packageName,
                 appLabel = appLabel,
+                appCategory = appCategory,
                 reason = GuardBlockReason.APP_LOCKED,
                 detail = "Enter your Focus Launcher password to open $appLabel."
             )
@@ -157,6 +195,7 @@ object GuardEngine {
                 return GuardDecision(
                     packageName = packageName,
                     appLabel = appLabel,
+                    appCategory = appCategory,
                     reason = GuardBlockReason.MINDFUL_PAUSE,
                     detail = "Take 5 seconds before opening $appLabel."
                 )
@@ -176,7 +215,6 @@ object GuardEngine {
             if (s.startMinuteOfDay <= s.endMinuteOfDay) {
                 minuteOfDay in s.startMinuteOfDay until s.endMinuteOfDay
             } else {
-                // Overnight schedule (e.g., 22:00 to 06:00)
                 minuteOfDay >= s.startMinuteOfDay || minuteOfDay < s.endMinuteOfDay
             }
         }

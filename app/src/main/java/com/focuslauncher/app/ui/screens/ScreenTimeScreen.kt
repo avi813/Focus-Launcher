@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.focuslauncher.app.data.CachedAppIcon
 import com.focuslauncher.app.data.ScreenTimeReport
 import com.focuslauncher.app.ui.components.ExpressiveScreenHeader
 import com.focuslauncher.app.ui.components.ShapedAppIcon
@@ -40,10 +40,8 @@ import com.focuslauncher.app.util.PermissionHelper
 @Composable
 fun ScreenTimeScreen(
     report: ScreenTimeReport,
-    themedIcons: Boolean,
-    getCachedIcon: (String) -> CachedAppIcon?,
-    loadIcon: suspend (String) -> CachedAppIcon?,
     onRefresh: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -87,11 +85,19 @@ fun ScreenTimeScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
-                    Button(
-                        onClick = { PermissionHelper.openUsageAccessSettings(context) },
-                        shape = RoundedCornerShape(20.dp)
-                    ) {
-                        Text("Open Usage Access")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { PermissionHelper.openUsageAccessSettings(context) },
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text("Open Usage Access")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenPermissions,
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text("All Permissions")
+                        }
                     }
                 }
             }
@@ -129,7 +135,10 @@ fun ScreenTimeScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("Last 7 days", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    Text(
+                        "Last 7 days",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
                     val maxMillis = (report.last7Days.maxOfOrNull { it.totalMillis } ?: 1L).coerceAtLeast(1L)
                     Row(
                         modifier = Modifier
@@ -150,7 +159,14 @@ fun ScreenTimeScreen(
                                     modifier = Modifier
                                         .height((94 * fraction).dp)
                                         .fillMaxWidth(0.56f)
-                                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                                        .clip(
+                                            RoundedCornerShape(
+                                                topStart = 12.dp,
+                                                topEnd = 12.dp,
+                                                bottomStart = 6.dp,
+                                                bottomEnd = 6.dp
+                                            )
+                                        )
                                         .background(
                                             if (isToday) MaterialTheme.colorScheme.primary
                                             else MaterialTheme.colorScheme.secondaryContainer
@@ -202,9 +218,6 @@ fun ScreenTimeScreen(
                                 ShapedAppIcon(
                                     packageName = item.packageName,
                                     label = item.label,
-                                    getCached = getCachedIcon,
-                                    loadIcon = loadIcon,
-                                    themedIcons = themedIcons,
                                     badgeSize = 42.dp
                                 )
                                 Column(

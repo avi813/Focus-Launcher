@@ -30,8 +30,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -55,6 +60,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.focuslauncher.app.ui.MainViewModel
+import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.PasswordGateDialog
 import com.focuslauncher.app.ui.components.formatCountdown
 import com.focuslauncher.app.ui.screens.AppDrawerScreen
@@ -62,7 +68,7 @@ import com.focuslauncher.app.ui.screens.ColorSelectorScreen
 import com.focuslauncher.app.ui.screens.FocusScreen
 import com.focuslauncher.app.ui.screens.HomeScreen
 import com.focuslauncher.app.ui.screens.LongPressMenuSheet
-import com.focuslauncher.app.ui.screens.OnboardingScreen
+import com.focuslauncher.app.ui.screens.PermissionsScreen
 import com.focuslauncher.app.ui.screens.ScreenTimeScreen
 import com.focuslauncher.app.ui.screens.SettingsScreen
 import com.focuslauncher.app.ui.screens.TasksNotesScreen
@@ -77,6 +83,7 @@ enum class LauncherRoute {
     SCREEN_TIME,
     SETTINGS,
     COLOR_SELECTOR,
+    PERMISSIONS,
     ONBOARDING
 }
 
@@ -136,12 +143,13 @@ private fun FocusLauncherApp(
 
     var currentRoute by remember { mutableStateOf(LauncherRoute.HOME) }
     var colorReturnRoute by remember { mutableStateOf(LauncherRoute.HOME) }
+    var permissionsReturnRoute by remember { mutableStateOf(LauncherRoute.SETTINGS) }
     var showLongPressMenu by remember { mutableStateOf(false) }
     var showSettingsGate by remember { mutableStateOf(false) }
     var gateError by remember { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPermissions()
@@ -149,6 +157,9 @@ private fun FocusLauncherApp(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     LaunchedEffect(settings.onboardingCompleted) {
@@ -175,6 +186,12 @@ private fun FocusLauncherApp(
         }
     }
 
+    fun openPermissionsFrom(source: LauncherRoute) {
+        showLongPressMenu = false
+        permissionsReturnRoute = source
+        currentRoute = LauncherRoute.PERMISSIONS
+    }
+
     FocusLauncherTheme(
         themeMode = settings.themeMode,
         dynamicColor = settings.dynamicColor,
@@ -183,12 +200,11 @@ private fun FocusLauncherApp(
     ) {
         val reducedMotion = LocalReducedMotion.current
 
-        // Back button on any sub-screen returns smoothly to Home (or Settings for Colour Selector)
         BackHandler(enabled = currentRoute != LauncherRoute.HOME && currentRoute != LauncherRoute.ONBOARDING) {
-            currentRoute = if (currentRoute == LauncherRoute.COLOR_SELECTOR) {
-                colorReturnRoute
-            } else {
-                LauncherRoute.HOME
+            currentRoute = when (currentRoute) {
+                LauncherRoute.COLOR_SELECTOR -> colorReturnRoute
+                LauncherRoute.PERMISSIONS -> permissionsReturnRoute
+                else -> LauncherRoute.HOME
             }
         }
 
@@ -209,13 +225,27 @@ private fun FocusLauncherApp(
         ) { route ->
             when (route) {
                 LauncherRoute.ONBOARDING -> {
-                    OnboardingScreen(
+                    PermissionsScreen(
                         permissionStatus = permissionStatus,
+                        isOnboarding = true,
                         onRefreshPermissions = { viewModel.refreshPermissions() },
-                        onFinish = {
+                        onBack = {
+                            viewModel.setOnboardingCompleted(true)
+                            currentRoute = LauncherRoute.HOME
+                        },
+                        onFinishOnboarding = {
                             viewModel.setOnboardingCompleted(true)
                             currentRoute = LauncherRoute.HOME
                         }
+                    )
+                }
+
+                LauncherRoute.PERMISSIONS -> {
+                    PermissionsScreen(
+                        permissionStatus = permissionStatus,
+                        isOnboarding = false,
+                        onRefreshPermissions = { viewModel.refreshPermissions() },
+                        onBack = { currentRoute = permissionsReturnRoute }
                     )
                 }
 
@@ -223,6 +253,7 @@ private fun FocusLauncherApp(
                     HomeWithDrawerHost(
                         viewModel = viewModel,
                         settings = settings,
+                        permissionStatus = permissionStatus,
                         installedApps = installedApps,
                         clockState = clockState,
                         focusRemainingMillis = focusRemainingMillis,
@@ -242,6 +273,7 @@ private fun FocusLauncherApp(
                             currentRoute = LauncherRoute.SCREEN_TIME
                         },
                         onOpenSettings = { requestOpenSettings() },
+                        onOpenPermissions = { openPermissionsFrom(LauncherRoute.HOME) },
                         onOpenColorSelector = {
                             showLongPressMenu = false
                             colorReturnRoute = LauncherRoute.HOME
@@ -266,12 +298,14 @@ private fun FocusLauncherApp(
                 LauncherRoute.FOCUS -> {
                     FocusScreen(
                         settings = settings,
+                        permissionStatus = permissionStatus,
                         focusRemainingMillis = focusRemainingMillis,
                         onStartFocus = viewModel::startFocusSession,
                         onStopFocus = viewModel::stopFocusSession,
                         onAddSchedule = viewModel::addSchedule,
                         onToggleSchedule = viewModel::toggleSchedule,
                         onDeleteSchedule = viewModel::deleteSchedule,
+                        onOpenPermissions = { openPermissionsFrom(LauncherRoute.FOCUS) },
                         onBack = { currentRoute = LauncherRoute.HOME }
                     )
                 }
@@ -279,10 +313,8 @@ private fun FocusLauncherApp(
                 LauncherRoute.SCREEN_TIME -> {
                     ScreenTimeScreen(
                         report = screenTimeReport,
-                        themedIcons = settings.themedIcons,
-                        getCachedIcon = viewModel::getCachedIcon,
-                        loadIcon = viewModel::loadIcon,
                         onRefresh = viewModel::refreshScreenTime,
+                        onOpenPermissions = { openPermissionsFrom(LauncherRoute.SCREEN_TIME) },
                         onBack = { currentRoute = LauncherRoute.HOME }
                     )
                 }
@@ -297,7 +329,7 @@ private fun FocusLauncherApp(
                         },
                         onSetThemeMode = viewModel::setThemeMode,
                         onSetDynamicColor = viewModel::setDynamicColor,
-                        onSetThemedIcons = viewModel::setThemedIcons,
+                        onSetShowHiddenApps = viewModel::setShowHiddenApps,
                         onSetLiteMode = viewModel::setLiteMode,
                         onSetLockSystemSettings = viewModel::setLockSystemSettings,
                         onSetLockLauncherSettings = viewModel::setLockLauncherSettings,
@@ -305,7 +337,7 @@ private fun FocusLauncherApp(
                         onSetupPassword = viewModel::setupPassword,
                         onChangePassword = viewModel::changePassword,
                         onRegenerateRecovery = viewModel::regenerateRecoveryCode,
-                        onOpenOnboarding = { currentRoute = LauncherRoute.ONBOARDING },
+                        onOpenPermissions = { openPermissionsFrom(LauncherRoute.SETTINGS) },
                         onBack = { currentRoute = LauncherRoute.HOME }
                     )
                 }
@@ -355,6 +387,7 @@ private fun FocusLauncherApp(
 private fun HomeWithDrawerHost(
     viewModel: MainViewModel,
     settings: com.focuslauncher.app.data.LauncherSettings,
+    permissionStatus: PermissionStatus,
     installedApps: List<com.focuslauncher.app.data.AppInfo>,
     clockState: com.focuslauncher.app.ui.ClockDisplayState,
     focusRemainingMillis: Long,
@@ -365,6 +398,7 @@ private fun HomeWithDrawerHost(
     onOpenTasks: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onOpenColorSelector: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -374,6 +408,7 @@ private fun HomeWithDrawerHost(
     val density = LocalDensity.current
 
     var drawerQuery by remember { mutableStateOf("") }
+    var showFocusPermissionPrompt by remember { mutableStateOf(false) }
     val drawerListState = rememberLazyListState()
 
     val drawerState = remember {
@@ -524,8 +559,6 @@ private fun HomeWithDrawerHost(
                     installedApps = installedApps,
                     clockState = clockState,
                     focusRemainingMillis = focusRemainingMillis,
-                    getCachedIcon = viewModel::getCachedIcon,
-                    loadIcon = viewModel::loadIcon,
                     onLaunchApp = viewModel::launchApp,
                     onToggleTask = viewModel::toggleTaskDone,
                     onToggleQuickFocus = {
@@ -536,6 +569,9 @@ private fun HomeWithDrawerHost(
                                 settings.focusSession.workMinutes,
                                 settings.focusSession.breakMinutes
                             )
+                            if (!permissionStatus.isAccessibilityReady && settings.distractingPackages.isNotEmpty()) {
+                                showFocusPermissionPrompt = true
+                            }
                         }
                     },
                     onOpenFocus = onOpenFocus,
@@ -575,13 +611,12 @@ private fun HomeWithDrawerHost(
             ) {
                 AppDrawerScreen(
                     settings = settings,
+                    permissionStatus = permissionStatus,
                     installedApps = installedApps,
                     query = drawerQuery,
                     onQueryChange = { drawerQuery = it },
                     listState = drawerListState,
                     openProgressProvider = ::openProgress,
-                    getCachedIcon = viewModel::getCachedIcon,
-                    loadIcon = viewModel::loadIcon,
                     onLaunchApp = { pkg ->
                         viewModel.launchApp(pkg)
                         closeDrawerAndReset()
@@ -591,6 +626,14 @@ private fun HomeWithDrawerHost(
                     onToggleLocked = viewModel::toggleLocked,
                     onToggleDistracting = viewModel::toggleDistracting,
                     onSetDailyLimit = viewModel::setDailyLimit,
+                    onOpenPermissions = {
+                        closeDrawerAndReset()
+                        onOpenPermissions()
+                    },
+                    onOpenSettings = {
+                        closeDrawerAndReset()
+                        onOpenSettings()
+                    },
                     onClose = { closeDrawerAndReset() }
                 )
             }
@@ -616,5 +659,30 @@ private fun HomeWithDrawerHost(
                 )
             }
         }
+    }
+
+    if (showFocusPermissionPrompt) {
+        AlertDialog(
+            onDismissRequest = { showFocusPermissionPrompt = false },
+            title = { Text("Enable Focus Guard") },
+            text = {
+                Text("Your focus timer started, but Accessibility permission is missing. Enable it in Permissions so distracting apps are blocked.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showFocusPermissionPrompt = false
+                        onOpenPermissions()
+                    }
+                ) {
+                    Text("Open Permissions")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFocusPermissionPrompt = false }) {
+                    Text("Later")
+                }
+            }
+        )
     }
 }

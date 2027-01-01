@@ -38,7 +38,8 @@ class FocusRepository(context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
         val ACCENT_LABEL = stringPreferencesKey("accent_label")
-        val THEMED_ICONS = booleanPreferencesKey("themed_icons")
+        val SHOW_HIDDEN_APPS = booleanPreferencesKey("show_hidden_apps")
+        val FAVORITES_CUSTOMIZED = booleanPreferencesKey("favorites_customized")
         val LITE_MODE = booleanPreferencesKey("lite_mode")
         val LITE_MODE_USER_SET = booleanPreferencesKey("lite_mode_user_set")
         val FAVORITE_PACKAGES = stringPreferencesKey("favorite_packages_ordered")
@@ -75,6 +76,7 @@ class FocusRepository(context: Context) {
         }
         val pwHash = prefs[Keys.PASSWORD_HASH].orEmpty()
         val pwSalt = prefs[Keys.PASSWORD_SALT].orEmpty()
+        val favList = decodeStringList(prefs[Keys.FAVORITE_PACKAGES])
 
         LauncherSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
@@ -84,10 +86,11 @@ class FocusRepository(context: Context) {
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             accentColorArgb = prefs[Keys.ACCENT_COLOR_ARGB] ?: AccentPresets.VIOLET.argb,
             accentLabel = prefs[Keys.ACCENT_LABEL] ?: AccentPresets.VIOLET.name,
-            themedIcons = prefs[Keys.THEMED_ICONS] ?: true,
+            showHiddenApps = prefs[Keys.SHOW_HIDDEN_APPS] ?: false,
+            favoritesCustomized = (prefs[Keys.FAVORITES_CUSTOMIZED] ?: false) || favList.isNotEmpty(),
             liteMode = liteMode,
             liteModeAutoDetected = isLowRamDevice && !userSetLite,
-            favoritePackages = decodeStringList(prefs[Keys.FAVORITE_PACKAGES]),
+            favoritePackages = favList,
             hiddenPackages = prefs[Keys.HIDDEN_PACKAGES] ?: emptySet(),
             lockedPackages = prefs[Keys.LOCKED_PACKAGES] ?: emptySet(),
             distractingPackages = prefs[Keys.DISTRACTING_PACKAGES] ?: emptySet(),
@@ -138,8 +141,8 @@ class FocusRepository(context: Context) {
         }
     }
 
-    suspend fun setThemedIcons(enabled: Boolean) {
-        dataStore.edit { it[Keys.THEMED_ICONS] = enabled }
+    suspend fun setShowHiddenApps(enabled: Boolean) {
+        dataStore.edit { it[Keys.SHOW_HIDDEN_APPS] = enabled }
     }
 
     suspend fun setLiteMode(enabled: Boolean) {
@@ -149,14 +152,21 @@ class FocusRepository(context: Context) {
         }
     }
 
-    suspend fun toggleFavorite(packageName: String) {
+    suspend fun toggleFavorite(packageName: String, fallbackSeed: List<String> = emptyList()) {
         dataStore.edit { prefs ->
-            val current = decodeStringList(prefs[Keys.FAVORITE_PACKAGES]).toMutableList()
+            val wasCustomized = (prefs[Keys.FAVORITES_CUSTOMIZED] ?: false)
+            val stored = decodeStringList(prefs[Keys.FAVORITE_PACKAGES])
+            val current = if (!wasCustomized && stored.isEmpty() && fallbackSeed.isNotEmpty()) {
+                fallbackSeed.toMutableList()
+            } else {
+                stored.toMutableList()
+            }
             if (current.contains(packageName)) {
                 current.remove(packageName)
             } else if (current.size < 6) {
                 current.add(packageName)
             }
+            prefs[Keys.FAVORITES_CUSTOMIZED] = true
             prefs[Keys.FAVORITE_PACKAGES] = encodeStringList(current)
         }
     }
@@ -320,7 +330,7 @@ class FocusRepository(context: Context) {
             prefs[Keys.FOCUS_RUNNING] = true
             prefs[Keys.FOCUS_IS_BREAK] = isBreak
             prefs[Keys.FOCUS_WORK_MIN] = workMinutes.coerceIn(1, 180)
-            prefs[Keys.FOCUS_BREAK_MIN] = breakMinutes.coerceIn(1, 60)
+            prefs[Keys.FOCUS_BREAK_MIN] = breakMinutes.coerceIn(0, 60)
             prefs[Keys.FOCUS_END_MILLIS] = endMillis
             prefs[Keys.FOCUS_TOTAL_MILLIS] = durationMillis
         }

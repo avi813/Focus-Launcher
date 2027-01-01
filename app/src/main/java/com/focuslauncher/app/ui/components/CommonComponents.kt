@@ -1,9 +1,9 @@
 package com.focuslauncher.app.ui.components
 
+import android.content.pm.ApplicationInfo
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
@@ -27,7 +27,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,14 +35,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.focuslauncher.app.data.CachedAppIcon
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
 import com.focuslauncher.app.ui.theme.rememberPackageShape
@@ -75,31 +73,24 @@ fun Modifier.pressSquish(
 }
 
 /**
- * Renders the real installed app icon at ~70% scale inside a deterministic MaterialShapes
- * tonal badge (Cookie9Sided, Clover4Leaf, Circle, or Sunny).
- * When themedIcons is ON and the app provides an Android 13+ AdaptiveIconDrawable monochrome
- * layer, draws the monochrome layer tinted to the badge foreground; otherwise draws full-color.
+ * Renders an original single-style vector glyph from VectorAppIcons inside a deterministic
+ * MaterialShapes tonal badge (Cookie9Sided, Clover4Leaf, Circle, or Sunny).
+ * Falls back to a clean first-letter monogram ONLY as an absolute last resort.
  */
 @Composable
 fun ShapedAppIcon(
     packageName: String,
     label: String,
-    getCached: (String) -> CachedAppIcon?,
-    loadIcon: suspend (String) -> CachedAppIcon?,
-    themedIcons: Boolean,
+    category: Int = ApplicationInfo.CATEGORY_UNDEFINED,
     badgeSize: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    var cached by remember(packageName) { mutableStateOf(getCached(packageName)) }
-
-    LaunchedEffect(packageName) {
-        if (cached == null) {
-            cached = loadIcon(packageName)
-        }
-    }
-
     val shape = rememberPackageShape(packageName)
     val toneIndex = remember(packageName) { ExpressiveShapes.badgeToneIndexForPackage(packageName) }
+    val glyph = remember(packageName, label, category) {
+        VectorAppIcons.resolve(packageName, label, category)
+    }
+
     val colors = MaterialTheme.colorScheme
     val (bgColor, fgColor) = when (toneIndex) {
         0 -> colors.primaryContainer to colors.onPrimaryContainer
@@ -107,7 +98,7 @@ fun ShapedAppIcon(
         else -> colors.secondaryContainer to colors.onSecondaryContainer
     }
 
-    val iconSize = badgeSize * 0.68f
+    val iconSize = badgeSize * 0.52f
 
     Box(
         modifier = modifier
@@ -116,29 +107,17 @@ fun ShapedAppIcon(
             .background(bgColor),
         contentAlignment = Alignment.Center
     ) {
-        val entry = cached
-        if (entry != null) {
-            val mono = if (themedIcons) entry.monochrome else null
-            if (mono != null) {
-                Image(
-                    bitmap = mono,
-                    contentDescription = label,
-                    colorFilter = ColorFilter.tint(fgColor),
-                    modifier = Modifier.size(iconSize)
-                )
-            } else {
-                Image(
-                    bitmap = entry.fullColor,
-                    contentDescription = label,
-                    modifier = Modifier
-                        .size(iconSize)
-                        .clip(CircleShape)
-                )
-            }
+        if (glyph != null) {
+            Icon(
+                imageVector = glyph,
+                contentDescription = label,
+                tint = fgColor,
+                modifier = Modifier.size(iconSize)
+            )
         } else {
             Text(
                 text = label.take(1).uppercase(),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = fgColor
             )
         }

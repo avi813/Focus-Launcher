@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -56,7 +55,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslauncher.app.data.AppInfo
-import com.focuslauncher.app.data.CachedAppIcon
+import com.focuslauncher.app.data.AppRepository
 import com.focuslauncher.app.data.FocusSessionState
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.TaskItem
@@ -75,8 +74,6 @@ fun HomeScreen(
     installedApps: List<AppInfo>,
     clockState: ClockDisplayState,
     focusRemainingMillis: Long,
-    getCachedIcon: (String) -> CachedAppIcon?,
-    loadIcon: suspend (String) -> CachedAppIcon?,
     onLaunchApp: (String) -> Unit,
     onToggleTask: (String) -> Unit,
     onToggleQuickFocus: () -> Unit,
@@ -95,10 +92,14 @@ fun HomeScreen(
         (pending + completed).take(3)
     }
 
-    val favoriteApps = remember(settings.favoritePackages, installedApps) {
-        val byPkg = installedApps.associateBy { it.packageName }
-        val pinned = settings.favoritePackages.mapNotNull { byPkg[it] }.take(6)
-        if (pinned.isNotEmpty()) pinned else installedApps.take(4)
+    // Default to Phone, Messages, Camera, Notes (never alphabetical!) until user customizes
+    val favoriteApps = remember(settings.favoritePackages, settings.favoritesCustomized, installedApps) {
+        if (settings.favoritesCustomized) {
+            val byPkg = installedApps.associateBy { it.packageName }
+            settings.favoritePackages.mapNotNull { byPkg[it] }.take(6)
+        } else {
+            AppRepository.resolveDefaultFavorites(installedApps)
+        }
     }
 
     BoxWithConstraints(
@@ -115,17 +116,15 @@ fun HomeScreen(
             }
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         val compactWidth = maxWidth < 375.dp
         val clockSizeSp = if (compactWidth) 114.sp else 126.sp
         val clockLineHeightSp = if (compactWidth) 98.sp else 108.sp
         val dateBadgeSize = if (compactWidth) 116.dp else 128.dp
 
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
+        // Tight top stack (Clock -> Focus -> Top 3), then ONE flexible Spacer above Favourites
+        Column(modifier = Modifier.fillMaxSize()) {
             // 1. Stacked Clock + Scalloped Date Badge
             Row(
                 modifier = Modifier
@@ -201,6 +200,8 @@ fun HomeScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(14.dp))
+
             // 2. Saturated Expressive Focus Card
             FocusHeroCard(
                 session = settings.focusSession,
@@ -209,6 +210,8 @@ fun HomeScreen(
                 onCardClick = onOpenFocus,
                 onTogglePlayStop = onToggleQuickFocus
             )
+
+            Spacer(modifier = Modifier.height(18.dp))
 
             // 3. Top 3 Today Segmented List
             Column(
@@ -248,7 +251,7 @@ fun HomeScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
+                                .padding(horizontal = 18.dp, vertical = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -282,7 +285,10 @@ fun HomeScreen(
                 }
             }
 
-            // 4. Favourites Row (4-6 shaped apps scaled to fit 360dp–412dp) + Swipe Hint
+            // Single flexible space above favourites (eliminates big empty gaps between top cards)
+            Spacer(modifier = Modifier.weight(1f))
+
+            // 4. Favourites Row (up to 6 shaped vector icons) + Swipe Hint
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -316,9 +322,7 @@ fun HomeScreen(
                                 ShapedAppIcon(
                                     packageName = app.packageName,
                                     label = app.label,
-                                    getCached = getCachedIcon,
-                                    loadIcon = loadIcon,
-                                    themedIcons = settings.themedIcons,
+                                    category = app.category,
                                     badgeSize = badgeSize
                                 )
                                 Text(
@@ -333,7 +337,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Subtle swipe up for apps hint
                 Column(
                     modifier = Modifier
                         .clip(RoundedCornerShape(16.dp))

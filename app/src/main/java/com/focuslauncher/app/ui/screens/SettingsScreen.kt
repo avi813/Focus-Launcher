@@ -22,7 +22,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,17 +40,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.ThemeMode
 import com.focuslauncher.app.ui.PermissionStatus
-import com.focuslauncher.app.ui.components.AppIcons
 import com.focuslauncher.app.ui.components.ExpressiveScreenHeader
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
-import com.focuslauncher.app.util.PermissionHelper
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -61,7 +57,7 @@ fun SettingsScreen(
     onOpenColorSelector: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
-    onSetThemedIcons: (Boolean) -> Unit,
+    onSetShowHiddenApps: (Boolean) -> Unit,
     onSetLiteMode: (Boolean) -> Unit,
     onSetLockSystemSettings: (Boolean) -> Unit,
     onSetLockLauncherSettings: (Boolean) -> Unit,
@@ -69,12 +65,20 @@ fun SettingsScreen(
     onSetupPassword: (String, (String) -> Unit) -> Unit,
     onChangePassword: (String) -> Unit,
     onRegenerateRecovery: ((String) -> Unit) -> Unit,
-    onOpenOnboarding: () -> Unit,
+    onOpenPermissions: () -> Unit,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
     var showPasswordDialog by remember { mutableStateOf(false) }
     var recoveryCodeToDisplay by remember { mutableStateOf<String?>(null) }
+    var missingPermissionMessage by remember { mutableStateOf<String?>(null) }
+
+    val grantedCount = listOf(
+        permissionStatus.isAccessibilityReady,
+        permissionStatus.hasUsageAccess,
+        permissionStatus.isDefaultLauncher,
+        permissionStatus.isBatteryUnrestricted,
+        permissionStatus.hasNotificationPermission
+    ).count { it }
 
     Column(
         modifier = Modifier
@@ -91,8 +95,8 @@ fun SettingsScreen(
             onBack = onBack
         )
 
-        // Appearance Section
-        SectionLabel("Appearance")
+        // Appearance & Drawer Section
+        SectionLabel("Appearance & Drawer")
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             // Colour selector row
             Surface(
@@ -170,13 +174,17 @@ fun SettingsScreen(
                 }
             }
 
-            // Themed icons toggle
+            // Show hidden apps toggle (moved out of App Drawer header)
             SegmentedSwitchRow(
-                title = "Themed icons",
-                subtitle = "Tint Android 13+ monochrome app icons to your accent",
-                checked = settings.themedIcons,
+                title = "Show hidden apps in drawer",
+                subtitle = if (settings.hiddenPackages.isEmpty()) {
+                    "No apps hidden right now"
+                } else {
+                    "${settings.hiddenPackages.size} hidden app(s) will appear in the drawer"
+                },
+                checked = settings.showHiddenApps,
                 shape = ExpressiveShapes.segmentedItemShape(2, 4),
-                onCheckedChange = onSetThemedIcons
+                onCheckedChange = onSetShowHiddenApps
             )
 
             // Lite mode toggle
@@ -256,7 +264,14 @@ fun SettingsScreen(
                 checked = settings.lockSystemSettings,
                 enabled = settings.hasPasswordSet,
                 shape = ExpressiveShapes.segmentedItemShape(2, 4),
-                onCheckedChange = onSetLockSystemSettings
+                onCheckedChange = { enable ->
+                    if (enable && !permissionStatus.isAccessibilityReady) {
+                        missingPermissionMessage =
+                            "Enable Focus Guard Accessibility in Permissions so Android System Settings can be locked."
+                    } else {
+                        onSetLockSystemSettings(enable)
+                    }
+                }
             )
 
             SegmentedSwitchRow(
@@ -269,55 +284,64 @@ fun SettingsScreen(
             )
         }
 
-        // Permissions & MIUI Setup
+        // Permissions Checklist
         SectionLabel("Permissions & MIUI / HyperOS")
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            PermissionRow(
-                title = "Default Home App",
-                ok = permissionStatus.isDefaultLauncher,
-                shape = ExpressiveShapes.segmentedItemShape(0, 5),
-                onClick = { PermissionHelper.openHomeSettings(context) }
-            )
-            PermissionRow(
-                title = "Focus Guard Accessibility",
-                ok = permissionStatus.isAccessibilityEnabled && permissionStatus.isAccessibilityRunning,
-                shape = ExpressiveShapes.segmentedItemShape(1, 5),
-                onClick = { PermissionHelper.openAccessibilitySettings(context) }
-            )
-            PermissionRow(
-                title = "Usage Access (Limits & Stats)",
-                ok = permissionStatus.hasUsageAccess,
-                shape = ExpressiveShapes.segmentedItemShape(2, 5),
-                onClick = { PermissionHelper.openUsageAccessSettings(context) }
-            )
-            PermissionRow(
-                title = "Unrestricted Battery",
-                ok = permissionStatus.isBatteryUnrestricted,
-                shape = ExpressiveShapes.segmentedItemShape(3, 5),
-                onClick = { PermissionHelper.openMiuiBatterySaverSettings(context) }
-            )
-            Surface(
-                onClick = onOpenOnboarding,
-                shape = ExpressiveShapes.segmentedItemShape(4, 5),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier.fillMaxWidth()
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = if (grantedCount == 5) {
+                MaterialTheme.colorScheme.surfaceContainer
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(26.dp))
+                .clickable(onClick = onOpenPermissions)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Permissions checklist",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (grantedCount == 5) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    )
+                    Text(
+                        text = "Accessibility, Usage Access, Default Launcher, Battery, Notifications & Xiaomi Autostart",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (grantedCount == 5) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                        }
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (grantedCount == 5) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    }
                 ) {
                     Text(
-                        "Open POCO / MIUI Setup Guide",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    Icon(
-                        AppIcons.Info,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                        text = if (grantedCount == 5) "5 / 5 Granted" else "$grantedCount / 5 Granted",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (grantedCount == 5) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
             }
@@ -414,6 +438,29 @@ fun SettingsScreen(
             }
         )
     }
+
+    missingPermissionMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { missingPermissionMessage = null },
+            title = { Text("Permission needed") },
+            text = { Text(msg) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        missingPermissionMessage = null
+                        onOpenPermissions()
+                    }
+                ) {
+                    Text("Open Permissions")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { missingPermissionMessage = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -460,44 +507,6 @@ private fun SegmentedSwitchRow(
                 onCheckedChange = onCheckedChange,
                 enabled = enabled
             )
-        }
-    }
-}
-
-@Composable
-private fun PermissionRow(
-    title: String,
-    ok: Boolean,
-    shape: Shape,
-    onClick: () -> Unit
-) {
-    Surface(
-        shape = shape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 15.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
-            ) {
-                Text(
-                    text = if (ok) "Active" else "Set up",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
         }
     }
 }

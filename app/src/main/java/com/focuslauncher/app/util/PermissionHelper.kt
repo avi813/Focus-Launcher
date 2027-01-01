@@ -1,5 +1,6 @@
 package com.focuslauncher.app.util
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
+import androidx.core.content.ContextCompat
 import com.focuslauncher.app.service.FocusGuardAccessibilityService
 
 /**
@@ -57,6 +59,14 @@ object PermissionHelper {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun openHomeSettings(context: Context) {
         val intent = Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         startOrFallbackToAppInfo(context, intent)
@@ -79,6 +89,14 @@ object PermissionHelper {
         }
     }
 
+    fun openNotificationSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startOrFallbackToAppInfo(context, intent)
+    }
+
     fun openAppInfo(context: Context, packageName: String = context.packageName) {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", packageName, null)
@@ -95,9 +113,6 @@ object PermissionHelper {
         tryStart(context, intent)
     }
 
-    /**
-     * Opens MIUI / HyperOS Autostart management directly, falling back to App Info.
-     */
     fun openMiuiAutostartSettings(context: Context) {
         val candidates = listOf(
             Intent().setComponent(
@@ -115,10 +130,6 @@ object PermissionHelper {
         openAppInfo(context)
     }
 
-    /**
-     * Opens MIUI / HyperOS Battery Saver ("No restrictions") page directly,
-     * falling back to Android's ignore battery optimizations dialog, then App Info.
-     */
     fun openMiuiBatterySaverSettings(context: Context) {
         val miuiIntent = Intent().apply {
             component = ComponentName(

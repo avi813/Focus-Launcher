@@ -6,12 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
-import android.util.LruCache
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,11 +15,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
- * Loads installed launchable apps once off the main thread, listens for package install/remove
- * broadcasts, and decodes/caches both standard and Android 13+ monochrome icons at display size.
+ * Loads installed launchable apps off the main thread, listens for package install/remove
+ * broadcasts, captures ApplicationInfo.category for vector icon matching, and resolves smart
+ * default favourites (Phone, Messages, Camera, Notes — never alphabetical).
  */
 class AppRepository(context: Context) {
 
@@ -31,22 +27,11 @@ class AppRepository(context: Context) {
     private val pm: PackageManager = appContext.packageManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Exact display size for 70% icon inside 42-56dp badges (approx 76-96px on POCO C55)
-    private val iconSizePx: Int = (40f * appContext.resources.displayMetrics.density)
-        .toInt()
-        .coerceIn(64, 112)
-
-    private val iconCache = LruCache<String, CachedAppIcon>(220)
-
     private val _installedApps = MutableStateFlow<List<AppInfo>>(emptyList())
     val installedApps: StateFlow<List<AppInfo>> = _installedApps.asStateFlow()
 
     private val packageReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val pkg = intent?.data?.schemeSpecificPart
-            if (pkg != null) {
-                iconCache.remove(pkg)
-            }
             refreshApps()
         }
     }
@@ -93,44 +78,24 @@ class AppRepository(context: Context) {
         return resolveInfos
             .asSequence()
             .mapNotNull { info ->
-                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                val activityInfo = info.activityInfo ?: return@mapNotNull null
+                val pkg = activityInfo.packageName ?: return@mapNotNull null
                 if (pkg == selfPackage) return@mapNotNull null
                 val label = info.loadLabel(pm).toString().trim()
                 if (label.isEmpty()) return@mapNotNull null
-                val isSystem = (info.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val appInfo = activityInfo.applicationInfo
+                val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val category = appInfo.category
                 AppInfo(
                     packageName = pkg,
                     label = label,
-                    isSystemApp = isSystem
+                    isSystemApp = isSystem,
+                    category = category
                 )
             }
             .distinctBy { it.packageName }
             .sortedBy { it.label.lowercase() }
             .toList()
-    }
-
-    fun getCachedIcon(packageName: String): CachedAppIcon? = iconCache.get(packageName)
-
-    suspend fun loadIcon(packageName: String): CachedAppIcon? {
-        iconCache.get(packageName)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                val drawable = pm.getApplicationIcon(packageName)
-                val fullBitmap = drawable.toBitmap(width = iconSizePx, height = iconSizePx).asImageBitmap()
-                val monoBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    drawable is AdaptiveIconDrawable
-                ) {
-                    drawable.monochrome?.let { mono ->
-                        mono.toBitmap(width = iconSizePx, height = iconSizePx).asImageBitmap()
-                    }
-                } else {
-                    null
-                }
-                val entry = CachedAppIcon(fullColor = fullBitmap, monochrome = monoBitmap)
-                iconCache.put(packageName, entry)
-                entry
-            }.getOrNull()
-        }
     }
 
     fun getAppLabel(packageName: String): String {
@@ -157,5 +122,70 @@ class AppRepository(context: Context) {
 
     fun unregister() {
         runCatching { appContext.unregisterReceiver(packageReceiver) }.getOrNull()
+    }
+
+    companion object {
+        /**
+         * Resolves default favourites in mockup order: Phone, Messages, Camera, Notes
+         * (with sensible utility fallbacks if one is missing — never alphabetical).
+         */
+        fun resolveDefaultFavorites(apps: List<AppInfo>): List<AppInfo> {
+            if (apps.isEmpty()) return emptyList()
+            val picked = mutableListOf<AppInfo>()
+            val used = mutableSetOf<String>()
+
+            fun pickFirst(predicate: (AppInfo) -> Boolean) {
+                val match = apps.firstOrNull { it.packageName !in used && predicate(it) }
+                if (match != null) {
+                    picked.add(match)
+                    used.add(match.packageName)
+                }
+            }
+
+            // 1. Phone / Dialer
+            pickFirst { app ->
+                val p = app.packageName.lowercase()
+                val l = app.label.lowercase()
+                p.contains("dialer") || p == "com.android.contacts" && l == "phone" ||
+                    l == "phone" || l == "calls"
+            }
+
+            // 2. Messages / SMS
+            pickFirst { app ->
+                val p = app.packageName.lowercase()
+                val l = app.label.lowercase()
+                p.contains("messaging") || p.contains("mms") ||
+                    l == "messages" || l == "messaging" || l == "sms"
+            }
+
+            // 3. Camera
+            pickFirst { app ->
+                val p = app.packageName.lowercase()
+                val l = app.label.lowercase()
+                p.contains("camera") || l == "camera"
+            }
+
+            // 4. Notes (or Keep / MIUI Notes)
+            pickFirst { app ->
+                val p = app.packageName.lowercase()
+                val l = app.label.lowercase()
+                p.contains("notes") || p.contains("keep") ||
+                    l.contains("notes") || l == "keep" || l == "notepad"
+            }
+
+            // Fallbacks if any of the 4 aren't installed on this device (Clock, Browser, Calculator, Files)
+            val fallbackMatchers: List<(AppInfo) -> Boolean> = listOf(
+                { it.label.lowercase().contains("clock") || it.packageName.lowercase().contains("deskclock") },
+                { it.label.lowercase().contains("chrome") || it.label.lowercase().contains("browser") || it.packageName.lowercase().contains("brave") },
+                { it.label.lowercase().contains("calc") },
+                { it.label.lowercase().contains("files") || it.packageName.lowercase().contains("filemanager") }
+            )
+            for (matcher in fallbackMatchers) {
+                if (picked.size >= 4) break
+                pickFirst(matcher)
+            }
+
+            return picked.take(4)
+        }
     }
 }

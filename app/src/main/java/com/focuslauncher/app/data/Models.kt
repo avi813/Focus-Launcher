@@ -1,5 +1,6 @@
 package com.focuslauncher.app.data
 
+import android.content.pm.ApplicationInfo
 import androidx.compose.runtime.Immutable
 
 enum class ThemeMode {
@@ -31,15 +32,10 @@ data class AppInfo(
     val packageName: String,
     val label: String,
     val isSystemApp: Boolean,
+    val category: Int = ApplicationInfo.CATEGORY_UNDEFINED,
     val sectionLetter: String = label.firstOrNull()?.uppercaseChar()?.let {
         if (it in 'A'..'Z') it.toString() else "#"
     } ?: "#"
-)
-
-@Immutable
-data class CachedAppIcon(
-    val fullColor: androidx.compose.ui.graphics.ImageBitmap,
-    val monochrome: androidx.compose.ui.graphics.ImageBitmap? = null
 )
 
 @Immutable
@@ -107,7 +103,8 @@ data class LauncherSettings(
     val dynamicColor: Boolean = false,
     val accentColorArgb: Int = AccentPresets.VIOLET.argb,
     val accentLabel: String = AccentPresets.VIOLET.name,
-    val themedIcons: Boolean = true,
+    val showHiddenApps: Boolean = false,
+    val favoritesCustomized: Boolean = false,
     val liteMode: Boolean = false,
     val liteModeAutoDetected: Boolean = false,
     val favoritePackages: List<String> = emptyList(),
@@ -143,6 +140,7 @@ enum class GuardBlockReason {
 data class GuardDecision(
     val packageName: String,
     val appLabel: String,
+    val appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
     val reason: GuardBlockReason,
     val detail: String
 )

@@ -1,8 +1,5 @@
 package com.focuslauncher.app.ui.screens
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,13 +56,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.focuslauncher.app.data.AppInfo
-import com.focuslauncher.app.data.CachedAppIcon
 import com.focuslauncher.app.data.LauncherSettings
+import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.AppIcons
 import com.focuslauncher.app.ui.components.ShapedAppIcon
 import com.focuslauncher.app.ui.components.pressSquish
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
+import com.focuslauncher.app.util.PermissionHelper
 
 private data class LetterGroup(
     val letter: String,
@@ -74,42 +71,43 @@ private data class LetterGroup(
 )
 
 /**
- * Material 3 Expressive App Drawer sheet matching Mockup 2:
- * - Rounded-top sheet kept composed while hidden (driven by AnchoredDraggableState in MainActivity)
- * - Large "Apps" title + circular close chevron
- * - Apps grouped by letter in segmented lists with shaped themed icons and status chips
- * - Search bar pinned at the BOTTOM — keyboard NEVER opens automatically
+ * Material 3 Expressive App Drawer matching Mockup 2:
+ * - Clean header: "Apps" + close chevron only (hidden-apps toggle lives in Settings)
+ * - Original vector icons inside MaterialShapes badges
+ * - Prompts for missing permissions or password instead of failing silently
+ * - Bottom search bar with ZERO auto-focus
  */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun AppDrawerScreen(
     settings: LauncherSettings,
+    permissionStatus: PermissionStatus,
     installedApps: List<AppInfo>,
     query: String,
     onQueryChange: (String) -> Unit,
     listState: LazyListState,
     openProgressProvider: () -> Float,
-    getCachedIcon: (String) -> CachedAppIcon?,
-    loadIcon: suspend (String) -> CachedAppIcon?,
     onLaunchApp: (String) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onToggleHidden: (String) -> Unit,
     onToggleLocked: (String) -> Unit,
     onToggleDistracting: (String) -> Unit,
     onSetDailyLimit: (String, Int?) -> Unit,
+    onOpenPermissions: () -> Unit,
+    onOpenSettings: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val reducedMotion = LocalReducedMotion.current
-    var showHidden by remember { mutableStateOf(false) }
     var selectedAppForMenu by remember { mutableStateOf<AppInfo?>(null) }
     var limitDialogApp by remember { mutableStateOf<AppInfo?>(null) }
+    var missingRequirementDialog by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
 
-    val filteredApps = remember(installedApps, settings.hiddenPackages, query, showHidden) {
+    val filteredApps = remember(installedApps, settings.hiddenPackages, settings.showHiddenApps, query) {
         val trimmed = query.trim().lowercase()
         installedApps.filter { app ->
-            val hiddenAllowed = showHidden || trimmed.isNotEmpty() || app.packageName !in settings.hiddenPackages
+            val hiddenAllowed = settings.showHiddenApps || trimmed.isNotEmpty() || app.packageName !in settings.hiddenPackages
             val queryMatch = trimmed.isEmpty() || app.label.lowercase().contains(trimmed)
             hiddenAllowed && queryMatch
         }
@@ -151,7 +149,7 @@ fun AppDrawerScreen(
                 )
             }
 
-            // Header: "Apps" + close chevron button
+            // Header: "Apps" + close chevron button (matching Mockup 2 cleanly)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -165,37 +163,26 @@ fun AppDrawerScreen(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                val closeInteraction = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .pressSquish(closeInteraction)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .clickable(
+                            interactionSource = closeInteraction,
+                            indication = null,
+                            onClick = onClose
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    if (settings.hiddenPackages.isNotEmpty()) {
-                        TextButton(onClick = { showHidden = !showHidden }) {
-                            Text(if (showHidden) "Hide hidden" else "Hidden (${settings.hiddenPackages.size})")
-                        }
-                    }
-
-                    val closeInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .pressSquish(closeInteraction)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                            .clickable(
-                                interactionSource = closeInteraction,
-                                indication = null,
-                                onClick = onClose
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.ChevronDown,
-                            contentDescription = "Close apps",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = AppIcons.ChevronDown,
+                        contentDescription = "Close apps",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
 
@@ -228,14 +215,12 @@ fun AppDrawerScreen(
                         items = groupedApps,
                         key = { _, group -> group.letter }
                     ) { groupIndex, group ->
-                        // Subtle trailing offset as drawer slides open (pure graphicsLayer, zero relayout)
                         val trailModifier = if (reducedMotion) {
                             Modifier
                         } else {
                             Modifier.graphicsLayer {
                                 val progress = openProgressProvider().coerceIn(0f, 1f)
-                                val trailFactor = (1f - progress) * (groupIndex.coerceAtMost(6) * 14f)
-                                translationY = trailFactor
+                                translationY = (1f - progress) * (groupIndex.coerceAtMost(6) * 14f)
                             }
                         }
 
@@ -262,18 +247,17 @@ fun AppDrawerScreen(
                                     val isFav = app.packageName in settings.favoritePackages
                                     val isLocked = app.packageName in settings.lockedPackages
                                     val isDistracting = app.packageName in settings.distractingPackages
+                                    val isHidden = app.packageName in settings.hiddenPackages
                                     val limitMin = settings.dailyLimitsMinutes[app.packageName]
 
                                     DrawerAppRow(
                                         app = app,
                                         shape = ExpressiveShapes.segmentedItemShape(idx, group.apps.size),
-                                        themedIcons = settings.themedIcons,
                                         isFav = isFav,
                                         isLocked = isLocked,
                                         isDistracting = isDistracting,
+                                        isHidden = isHidden,
                                         limitMinutes = limitMin,
-                                        getCachedIcon = getCachedIcon,
-                                        loadIcon = loadIcon,
                                         onClick = { onLaunchApp(app.packageName) },
                                         onLongClick = { selectedAppForMenu = app }
                                     )
@@ -381,9 +365,7 @@ fun AppDrawerScreen(
                     ShapedAppIcon(
                         packageName = app.packageName,
                         label = app.label,
-                        getCached = getCachedIcon,
-                        loadIcon = loadIcon,
-                        themedIcons = settings.themedIcons,
+                        category = app.category,
                         badgeSize = 46.dp
                     )
                     Column {
@@ -408,16 +390,29 @@ fun AppDrawerScreen(
                     headlineContent = { Text(if (isLocked) "Unlock app" else "Lock app with password") },
                     leadingContent = { Icon(AppIcons.Lock, null) },
                     modifier = Modifier.clickable {
-                        onToggleLocked(app.packageName)
                         selectedAppForMenu = null
+                        if (!isLocked && !settings.hasPasswordSet) {
+                            missingRequirementDialog =
+                                "Set an App Lock password in Settings first before locking apps." to onOpenSettings
+                        } else if (!isLocked && !permissionStatus.isAccessibilityReady) {
+                            onToggleLocked(app.packageName)
+                            missingRequirementDialog =
+                                "App Lock needs Focus Guard Accessibility permission to work. Open Permissions to enable it." to onOpenPermissions
+                        } else {
+                            onToggleLocked(app.packageName)
+                        }
                     }
                 )
                 ListItem(
                     headlineContent = { Text(if (isDistracting) "Unmark as distracting" else "Mark as distracting (Focus + 5s pause)") },
                     leadingContent = { Icon(AppIcons.Shield, null) },
                     modifier = Modifier.clickable {
-                        onToggleDistracting(app.packageName)
                         selectedAppForMenu = null
+                        onToggleDistracting(app.packageName)
+                        if (!isDistracting && !permissionStatus.isAccessibilityReady) {
+                            missingRequirementDialog =
+                                "Focus blocking and the 5-second pause need Focus Guard Accessibility permission." to onOpenPermissions
+                        }
                     }
                 )
                 ListItem(
@@ -426,8 +421,13 @@ fun AppDrawerScreen(
                     },
                     leadingContent = { Icon(AppIcons.Timer, null) },
                     modifier = Modifier.clickable {
-                        limitDialogApp = app
                         selectedAppForMenu = null
+                        if (!permissionStatus.hasUsageAccess || !permissionStatus.isAccessibilityReady) {
+                            missingRequirementDialog =
+                                "Daily time limits require both Usage Access and Focus Guard Accessibility permissions." to onOpenPermissions
+                        } else {
+                            limitDialogApp = app
+                        }
                     }
                 )
                 ListItem(
@@ -442,11 +442,7 @@ fun AppDrawerScreen(
                     headlineContent = { Text("App info") },
                     leadingContent = { Icon(AppIcons.Info, null) },
                     modifier = Modifier.clickable {
-                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                            data = Uri.parse("package:${app.packageName}")
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { context.startActivity(intent) }
+                        PermissionHelper.openAppInfo(context, app.packageName)
                         selectedAppForMenu = null
                     }
                 )
@@ -459,11 +455,7 @@ fun AppDrawerScreen(
                             Icon(AppIcons.Delete, null, tint = MaterialTheme.colorScheme.error)
                         },
                         modifier = Modifier.clickable {
-                            val intent = Intent(Intent.ACTION_DELETE).apply {
-                                data = Uri.parse("package:${app.packageName}")
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            }
-                            runCatching { context.startActivity(intent) }
+                            PermissionHelper.openUninstallApp(context, app.packageName)
                             selectedAppForMenu = null
                         }
                     )
@@ -482,7 +474,7 @@ fun AppDrawerScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Block this app after how many minutes per day? Requires Usage Access.",
+                        "Block this app after how many minutes per day? Blocks even while the app is open.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     OutlinedTextField(
@@ -525,6 +517,29 @@ fun AppDrawerScreen(
             }
         )
     }
+
+    missingRequirementDialog?.let { (message, action) ->
+        AlertDialog(
+            onDismissRequest = { missingRequirementDialog = null },
+            title = { Text("Setup needed") },
+            text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        missingRequirementDialog = null
+                        action()
+                    }
+                ) {
+                    Text("Open Setup")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { missingRequirementDialog = null }) {
+                    Text("Later")
+                }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -532,17 +547,16 @@ fun AppDrawerScreen(
 private fun DrawerAppRow(
     app: AppInfo,
     shape: androidx.compose.ui.graphics.Shape,
-    themedIcons: Boolean,
     isFav: Boolean,
     isLocked: Boolean,
     isDistracting: Boolean,
+    isHidden: Boolean,
     limitMinutes: Int?,
-    getCachedIcon: (String) -> CachedAppIcon?,
-    loadIcon: suspend (String) -> CachedAppIcon?,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     val badgeText = when {
+        isHidden -> "Hidden"
         limitMinutes != null -> "Limit ${limitMinutes}m"
         isLocked -> "Locked"
         isFav -> "Favourite"
@@ -571,9 +585,7 @@ private fun DrawerAppRow(
             ShapedAppIcon(
                 packageName = app.packageName,
                 label = app.label,
-                getCached = getCachedIcon,
-                loadIcon = loadIcon,
-                themedIcons = themedIcons,
+                category = app.category,
                 badgeSize = 42.dp
             )
 

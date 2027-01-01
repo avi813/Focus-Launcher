@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.focuslauncher.app.data.BlockSchedule
 import com.focuslauncher.app.data.LauncherSettings
+import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.AppIcons
 import com.focuslauncher.app.ui.components.ExpressiveScreenHeader
 import com.focuslauncher.app.ui.components.formatCountdown
@@ -54,12 +55,14 @@ import java.util.Calendar
 @Composable
 fun FocusScreen(
     settings: LauncherSettings,
+    permissionStatus: PermissionStatus,
     focusRemainingMillis: Long,
     onStartFocus: (Int, Int) -> Unit,
     onStopFocus: () -> Unit,
     onAddSchedule: (String, Int, Int, Set<Int>) -> Unit,
     onToggleSchedule: (String) -> Unit,
     onDeleteSchedule: (String) -> Unit,
+    onOpenPermissions: () -> Unit,
     onBack: () -> Unit
 ) {
     val session = settings.focusSession
@@ -68,6 +71,7 @@ fun FocusScreen(
     var customWork by remember { mutableStateOf("45") }
     var customBreak by remember { mutableStateOf("10") }
     var showScheduleDialog by remember { mutableStateOf(false) }
+    var pendingPermissionPrompt by remember { mutableStateOf<String?>(null) }
 
     val progress = if (session.isRunning && session.totalPhaseDurationMillis > 0L) {
         (1f - focusRemainingMillis.toFloat() / session.totalPhaseDurationMillis.toFloat()).coerceIn(0f, 1f)
@@ -89,6 +93,41 @@ fun FocusScreen(
             title = "Focus",
             onBack = onBack
         )
+
+        if (!permissionStatus.isAccessibilityReady) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "Accessibility permission missing",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            text = "The timer will run, but distracting apps won't be blocked until Focus Guard Accessibility is enabled.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                        )
+                    }
+                    Button(
+                        onClick = onOpenPermissions,
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Text("Fix")
+                    }
+                }
+            }
+        }
 
         // Hero Timer Card
         Surface(
@@ -214,6 +253,10 @@ fun FocusScreen(
                                     (customBreak.toIntOrNull()?.coerceIn(0, 60) ?: 5)
                             }
                             onStartFocus(w, b)
+                            if (!permissionStatus.isAccessibilityReady && settings.distractingPackages.isNotEmpty()) {
+                                pendingPermissionPrompt =
+                                    "Your focus timer has started, but Focus Guard Accessibility is missing. Enable it so distracting apps are blocked."
+                            }
                         },
                         shape = RoundedCornerShape(24.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -265,7 +308,13 @@ fun FocusScreen(
                     ScheduleRowCard(
                         schedule = schedule,
                         shape = ExpressiveShapes.segmentedItemShape(idx, settings.schedules.size),
-                        onToggle = { onToggleSchedule(schedule.id) },
+                        onToggle = {
+                            onToggleSchedule(schedule.id)
+                            if (!schedule.enabled && !permissionStatus.isAccessibilityReady) {
+                                pendingPermissionPrompt =
+                                    "Schedule enabled, but Focus Guard Accessibility is missing. Enable it so scheduled blocking works."
+                            }
+                        },
                         onDelete = { onDeleteSchedule(schedule.id) }
                     )
                 }
@@ -280,8 +329,35 @@ fun FocusScreen(
             onSave = { name, start, end, days ->
                 onAddSchedule(name, start, end, days)
                 showScheduleDialog = false
+                if (!permissionStatus.isAccessibilityReady) {
+                    pendingPermissionPrompt =
+                        "Schedule saved. Enable Focus Guard Accessibility in Permissions so it can block distracting apps."
+                }
             },
             onDismiss = { showScheduleDialog = false }
+        )
+    }
+
+    pendingPermissionPrompt?.let { message ->
+        AlertDialog(
+            onDismissRequest = { pendingPermissionPrompt = null },
+            title = { Text("Permission needed") },
+            text = { Text(message) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingPermissionPrompt = null
+                        onOpenPermissions()
+                    }
+                ) {
+                    Text("Open Permissions")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPermissionPrompt = null }) {
+                    Text("Later")
+                }
+            }
         )
     }
 }

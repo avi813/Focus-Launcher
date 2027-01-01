@@ -13,7 +13,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.focuslauncher.app.data.AppInfo
 import com.focuslauncher.app.data.AppRepository
-import com.focuslauncher.app.data.CachedAppIcon
 import com.focuslauncher.app.data.FocusRepository
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.ScreenTimeReport
@@ -52,8 +51,12 @@ data class PermissionStatus(
     val isAccessibilityEnabled: Boolean = false,
     val isAccessibilityRunning: Boolean = false,
     val hasUsageAccess: Boolean = false,
-    val isBatteryUnrestricted: Boolean = false
-)
+    val isBatteryUnrestricted: Boolean = false,
+    val hasNotificationPermission: Boolean = false
+) {
+    val isAccessibilityReady: Boolean
+        get() = isAccessibilityEnabled && isAccessibilityRunning
+}
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -93,7 +96,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshPermissions()
 
-        // Event-driven clock updates via system ACTION_TIME_TICK (zero idle polling loops)
         val timeFilter = IntentFilter().apply {
             addAction(Intent.ACTION_TIME_TICK)
             addAction(Intent.ACTION_TIME_CHANGED)
@@ -106,7 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
 
-        // Focus countdown coroutine runs ONLY while a focus session is actively ticking
+        // Focus countdown coroutine runs ONLY while a focus session is active (survives app restart via DataStore)
         viewModelScope.launch {
             settings
                 .map { it.focusSession }
@@ -164,7 +166,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isAccessibilityEnabled = PermissionHelper.isAccessibilityServiceEnabled(appContext),
             isAccessibilityRunning = FocusGuardAccessibilityService.isRunning.value,
             hasUsageAccess = usageStatsHelper.hasUsageAccess(),
-            isBatteryUnrestricted = PermissionHelper.isIgnoringBatteryOptimizations(appContext)
+            isBatteryUnrestricted = PermissionHelper.isIgnoringBatteryOptimizations(appContext),
+            hasNotificationPermission = PermissionHelper.hasNotificationPermission(appContext)
         )
     }
 
@@ -175,10 +178,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-
-    fun getCachedIcon(packageName: String): CachedAppIcon? = appRepository.getCachedIcon(packageName)
-
-    suspend fun loadIcon(packageName: String): CachedAppIcon? = appRepository.loadIcon(packageName)
 
     fun launchApp(packageName: String) {
         appRepository.launchApp(packageName)
@@ -200,8 +199,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         focusRepository.setAccentColor(argb, label)
     }
 
-    fun setThemedIcons(enabled: Boolean) = viewModelScope.launch {
-        focusRepository.setThemedIcons(enabled)
+    fun setShowHiddenApps(enabled: Boolean) = viewModelScope.launch {
+        focusRepository.setShowHiddenApps(enabled)
     }
 
     fun setLiteMode(enabled: Boolean) = viewModelScope.launch {
@@ -209,7 +208,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(packageName: String) = viewModelScope.launch {
-        focusRepository.toggleFavorite(packageName)
+        val defaults = AppRepository.resolveDefaultFavorites(installedApps.value).map { it.packageName }
+        focusRepository.toggleFavorite(packageName, fallbackSeed = defaults)
     }
 
     fun toggleHidden(packageName: String) = viewModelScope.launch {
