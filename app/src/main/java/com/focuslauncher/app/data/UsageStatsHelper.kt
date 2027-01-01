@@ -57,11 +57,12 @@ class UsageStatsHelper(context: Context) {
      */
     fun wasPackageClosedSince(packageName: String, leftForegroundAtMillis: Long): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        if (!hasUsageAccess() || usageStatsManager == null) return false
+        if (!hasUsageAccess()) return false
+        val manager = usageStatsManager ?: return false
 
         val now = System.currentTimeMillis()
         val queryStart = (leftForegroundAtMillis - 1_500L).coerceAtLeast(0L)
-        val events = runCatching { usageStatsManager.queryEvents(queryStart, now) }.getOrNull()
+        val events = runCatching { manager.queryEvents(queryStart, now) }.getOrNull()
             ?: return false
 
         var closedAfterLastSession = false
@@ -78,7 +79,7 @@ class UsageStatsHelper(context: Context) {
             if (isResumed && event.timeStamp <= leftForegroundAtMillis + 250L) {
                 // Sub-activity destroyed while user was still inside the app before minimizing
                 closedAfterLastSession = false
-            } else if (type == UsageEvents.Event.ACTIVITY_DESTROYED) {
+            } else if (type == EVENT_ACTIVITY_DESTROYED) {
                 closedAfterLastSession = true
             }
         }
@@ -178,5 +179,10 @@ class UsageStatsHelper(context: Context) {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }.timeInMillis
+    }
+
+    companion object {
+        // AOSP UsageEvents.Event.ACTIVITY_DESTROYED (hidden in public SDK stubs, emitted on API 29+)
+        private const val EVENT_ACTIVITY_DESTROYED = 24
     }
 }
