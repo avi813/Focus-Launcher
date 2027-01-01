@@ -9,11 +9,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
@@ -22,15 +25,26 @@ import androidx.compose.foundation.gestures.DraggableAnchors
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
 import androidx.compose.foundation.gestures.animateTo
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,26 +55,41 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.focuslauncher.app.data.AppInfo
+import com.focuslauncher.app.service.FocusGuardAccessibilityService
 import com.focuslauncher.app.ui.MainViewModel
 import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.PasswordGateDialog
 import com.focuslauncher.app.ui.components.formatCountdown
+import com.focuslauncher.app.ui.screens.AppActionBottomSheet
 import com.focuslauncher.app.ui.screens.AppDrawerScreen
 import com.focuslauncher.app.ui.screens.ColorSelectorScreen
 import com.focuslauncher.app.ui.screens.FocusHomeScreen
@@ -73,7 +102,9 @@ import com.focuslauncher.app.ui.screens.TasksNotesScreen
 import com.focuslauncher.app.ui.theme.FocusLauncherTheme
 import com.focuslauncher.app.ui.theme.LocalReducedMotion
 import com.focuslauncher.app.ui.theme.MotionTokens
+import com.focuslauncher.app.util.PermissionHelper
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 enum class LauncherRoute {
     HOME,
@@ -89,6 +120,12 @@ enum class LauncherRoute {
 private enum class DrawerAnchor {
     OPEN,
     CLOSED
+}
+
+private enum class HomeGestureMode {
+    UNDECIDED,
+    DRAG_DRAWER,
+    SWIPE_DOWN
 }
 
 class MainActivity : ComponentActivity() {
@@ -382,16 +419,20 @@ private fun FocusLauncherApp(
 }
 
 /**
- * Keeps FocusHomeScreen and AppDrawerScreen BOTH composed inside one Box, driven by
- * AnchoredDraggableState with spring(0.85f, 300f). Drag offsets are read ONLY inside
- * graphicsLayer lambdas (zero recompositions during drag) for locked 60 fps on POCO C55.
+ * Main window layer stack:
+ * - Layer 1: FocusHomeScreen with ONE unified gesture handler (tap, long press, swipe up, swipe down)
+ * - Layer 2: AppDrawerScreen with nestedScroll handoff + header drag
+ * - Layer 3 (Top Overlay Layer inside main window):
+ *     * LongPressMenuSheet (home long-press quick menu)
+ *     * AppActionBottomSheet (drawer app long-press menu)
+ *     * Accessibility notification-shade prompt banner (when swipe-down finds service off)
  */
 @Composable
 private fun HomeWithDrawerHost(
     viewModel: MainViewModel,
     settings: com.focuslauncher.app.data.LauncherSettings,
     permissionStatus: PermissionStatus,
-    installedApps: List<com.focuslauncher.app.data.AppInfo>,
+    installedApps: List<AppInfo>,
     clockState: com.focuslauncher.app.ui.ClockDisplayState,
     focusRemainingMillis: Long,
     homeTrigger: Int,
@@ -404,14 +445,24 @@ private fun HomeWithDrawerHost(
     onOpenPermissions: () -> Unit,
     onOpenColorSelector: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
 
     var drawerQuery by remember { mutableStateOf("") }
     var showFocusPermissionPrompt by remember { mutableStateOf(false) }
+    var showNotificationShadePrompt by remember { mutableStateOf(false) }
+
+    // Top-layer App Drawer Long-Press Menu state
+    var activeMenuApp by remember { mutableStateOf<AppInfo?>(null) }
+    var isAppMenuVisible by remember { mutableStateOf(false) }
+    var limitDialogApp by remember { mutableStateOf<AppInfo?>(null) }
+    var missingRequirementDialog by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
     val drawerListState = rememberLazyListState()
 
     val drawerState = remember {
@@ -422,13 +473,14 @@ private fun HomeWithDrawerHost(
         if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
     }
 
-    val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
+    val headerFlingBehavior = AnchoredDraggableDefaults.flingBehavior(
         state = drawerState,
         positionalThreshold = { distance -> distance * 0.24f },
         animationSpec = drawerAnimSpec
     )
 
     fun closeDrawerAndReset() {
+        isAppMenuVisible = false
         keyboardController?.hide()
         focusManager.clearFocus(force = true)
         drawerQuery = ""
@@ -440,6 +492,7 @@ private fun HomeWithDrawerHost(
 
     fun openDrawer() {
         onShowLongPressMenuChange(false)
+        showNotificationShadePrompt = false
         scope.launch {
             drawerState.animateTo(DrawerAnchor.OPEN, animationSpec = drawerAnimSpec)
         }
@@ -447,6 +500,7 @@ private fun HomeWithDrawerHost(
 
     LaunchedEffect(drawerState.currentValue) {
         if (drawerState.currentValue == DrawerAnchor.CLOSED) {
+            isAppMenuVisible = false
             keyboardController?.hide()
             focusManager.clearFocus(force = true)
             if (drawerQuery.isNotEmpty()) drawerQuery = ""
@@ -457,12 +511,16 @@ private fun HomeWithDrawerHost(
     }
 
     LaunchedEffect(homeTrigger) {
-        if (homeTrigger > 0 && drawerState.currentValue != DrawerAnchor.CLOSED) {
-            closeDrawerAndReset()
+        if (homeTrigger > 0) {
+            isAppMenuVisible = false
+            showNotificationShadePrompt = false
+            if (drawerState.currentValue != DrawerAnchor.CLOSED) {
+                closeDrawerAndReset()
+            }
         }
     }
 
-    BackHandler(enabled = drawerState.currentValue != DrawerAnchor.CLOSED) {
+    BackHandler(enabled = drawerState.currentValue != DrawerAnchor.CLOSED && !isAppMenuVisible) {
         closeDrawerAndReset()
     }
 
@@ -472,6 +530,7 @@ private fun HomeWithDrawerHost(
             .background(MaterialTheme.colorScheme.background)
     ) {
         val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val swipeDownTriggerPx = with(density) { 48.dp.toPx() }
 
         LaunchedEffect(heightPx) {
             drawerState.updateAnchors(
@@ -482,7 +541,7 @@ private fun HomeWithDrawerHost(
             )
         }
 
-        // Smooth, jerk-free nested scroll handoff between LazyColumn and drawer close
+        // Smooth nested scroll handoff between drawer LazyColumn and closing the drawer
         val drawerNestedScroll = remember(drawerState, heightPx, drawerAnimSpec) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -542,20 +601,143 @@ private fun HomeWithDrawerHost(
             return (1f - (offset / heightPx)).coerceIn(0f, 1f)
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .anchoredDraggable(
-                    state = drawerState,
-                    orientation = Orientation.Vertical,
-                    enabled = !showLongPressMenu,
-                    flingBehavior = flingBehavior
-                )
-        ) {
-            // Layer 1: Rewritten FocusHomeScreen (pure graphicsLayer scale/alpha during drawer drag)
+        val currentHeightPx by rememberUpdatedState(heightPx)
+        val currentDrawerAnimSpec by rememberUpdatedState(drawerAnimSpec)
+        val currentShowLongPressMenu by rememberUpdatedState(showLongPressMenu)
+        val currentIsAppMenuVisible by rememberUpdatedState(isAppMenuVisible)
+
+        // Single unified Home gesture handler: tap (delegated to children), long press, swipe up (drawer), swipe down (notifications).
+        // Keyed on Unit so opening a menu mid-gesture never cancels the active pointer stream before finger-up is consumed.
+        val homeGestureModifier = Modifier.pointerInput(Unit) {
+            val touchSlop = viewConfiguration.touchSlop
+            val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (currentShowLongPressMenu || currentIsAppMenuVisible || drawerState.currentValue != DrawerAnchor.CLOSED) {
+                    return@awaitEachGesture
+                }
+
+                val pointerId = down.id
+                val startPos = down.position
+                val velocityTracker = VelocityTracker()
+                velocityTracker.addPosition(down.uptimeMillis, down.position)
+
+                var mode = HomeGestureMode.UNDECIDED
+                var swipeDownFired = false
+                var longPressFired = false
+
+                // Phase 1: Decide between Tap (child handles), Long Press, Swipe Up, or Swipe Down
+                try {
+                    withTimeout(longPressTimeout) {
+                        while (mode == HomeGestureMode.UNDECIDED) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+
+                            if (change.changedToUpIgnoreConsumed()) {
+                                // Normal tap — child clickable handles it cleanly
+                                return@withTimeout
+                            }
+
+                            val totalDx = change.position.x - startPos.x
+                            val totalDy = change.position.y - startPos.y
+
+                            if (abs(totalDy) > touchSlop && abs(totalDy) > abs(totalDx)) {
+                                if (totalDy < 0f) {
+                                    mode = HomeGestureMode.DRAG_DRAWER
+                                    val deltaY = change.positionChange().y
+                                    velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                    drawerState.dispatchRawDelta(deltaY)
+                                    change.consume()
+                                } else {
+                                    mode = HomeGestureMode.SWIPE_DOWN
+                                    change.consume()
+                                    if (!swipeDownFired && totalDy >= swipeDownTriggerPx) {
+                                        swipeDownFired = true
+                                        if (!FocusGuardAccessibilityService.expandNotifications()) {
+                                            showNotificationShadePrompt = true
+                                        }
+                                    }
+                                }
+                            } else if (abs(totalDx) > touchSlop) {
+                                // Horizontal gesture — cancel long press and exit
+                                return@withTimeout
+                            }
+                        }
+                    }
+                } catch (_: PointerEventTimeoutCancellationException) {
+                    // Pointer stayed still for longPressTimeoutMillis -> trigger Home Long-Press Menu
+                    longPressFired = true
+                    showNotificationShadePrompt = false
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onShowLongPressMenuChange(true)
+                }
+
+                // Consume remaining events on Initial pass (before children) until finger lifts after long press
+                if (longPressFired) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        change.consume()
+                        if (change.changedToUpIgnoreConsumed()) break
+                    }
+                    return@awaitEachGesture
+                }
+
+                // Phase 2A: Continue 1:1 finger-following drawer drag + spring settle (Initial pass prevents child clicks)
+                if (mode == HomeGestureMode.DRAG_DRAWER) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (change.changedToUpIgnoreConsumed()) {
+                            change.consume()
+                            break
+                        }
+                        val dy = change.positionChange().y
+                        if (dy != 0f) {
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            drawerState.dispatchRawDelta(dy)
+                            change.consume()
+                        }
+                    }
+                    val vy = velocityTracker.calculateVelocity().y
+                    val currentOffset = drawerState.offset
+                    val h = currentHeightPx.coerceAtLeast(1f)
+                    val progress = if (currentOffset.isNaN()) 0f else 1f - (currentOffset / h)
+                    val shouldOpen = vy < -450f || (vy <= 450f && progress > 0.24f)
+                    scope.launch {
+                        drawerState.animateTo(
+                            targetValue = if (shouldOpen) DrawerAnchor.OPEN else DrawerAnchor.CLOSED,
+                            animationSpec = currentDrawerAnimSpec
+                        )
+                    }
+                }
+
+                // Phase 2B: Continue tracking swipe-down on Initial pass until trigger threshold or release
+                if (mode == HomeGestureMode.SWIPE_DOWN) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        change.consume()
+                        val totalDy = change.position.y - startPos.y
+                        if (!swipeDownFired && totalDy >= swipeDownTriggerPx) {
+                            swipeDownFired = true
+                            if (!FocusGuardAccessibilityService.expandNotifications()) {
+                                showNotificationShadePrompt = true
+                            }
+                        }
+                        if (change.changedToUpIgnoreConsumed()) break
+                    }
+                }
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Layer 1: FocusHomeScreen with ONE unified gesture handler
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(homeGestureModifier)
                     .graphicsLayer {
                         val p = openProgress()
                         val scale = 1f - 0.08f * p
@@ -586,8 +768,7 @@ private fun HomeWithDrawerHost(
                     },
                     onOpenFocus = onOpenFocus,
                     onOpenTasks = onOpenTasks,
-                    onOpenDrawer = { openDrawer() },
-                    onLongPressEmptySpace = { onShowLongPressMenuChange(true) }
+                    onOpenDrawer = { openDrawer() }
                 )
             }
 
@@ -604,7 +785,7 @@ private fun HomeWithDrawerHost(
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
             )
 
-            // Layer 2: App Drawer Sheet (pure graphicsLayer translationY)
+            // Layer 2: App Drawer Sheet (pure graphicsLayer translationY + nestedScroll handoff)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -621,34 +802,31 @@ private fun HomeWithDrawerHost(
             ) {
                 AppDrawerScreen(
                     settings = settings,
-                    permissionStatus = permissionStatus,
                     installedApps = installedApps,
                     query = drawerQuery,
                     onQueryChange = { drawerQuery = it },
                     listState = drawerListState,
-                    openProgressProvider = ::openProgress,
                     onLaunchApp = { pkg ->
                         viewModel.launchApp(pkg)
                         closeDrawerAndReset()
                     },
-                    onToggleFavorite = viewModel::toggleFavorite,
-                    onToggleHidden = viewModel::toggleHidden,
-                    onToggleLocked = viewModel::toggleLocked,
-                    onToggleDistracting = viewModel::toggleDistracting,
-                    onSetDailyLimit = viewModel::setDailyLimit,
-                    onOpenPermissions = {
-                        closeDrawerAndReset()
-                        onOpenPermissions()
+                    onLongPressApp = { app ->
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
+                        activeMenuApp = app
+                        isAppMenuVisible = true
                     },
-                    onOpenSettings = {
-                        closeDrawerAndReset()
-                        onOpenSettings()
-                    },
-                    onClose = { closeDrawerAndReset() }
+                    onClose = { closeDrawerAndReset() },
+                    headerDragModifier = Modifier.anchoredDraggable(
+                        state = drawerState,
+                        orientation = Orientation.Vertical,
+                        enabled = !isAppMenuVisible && !showLongPressMenu,
+                        flingBehavior = headerFlingBehavior
+                    )
                 )
             }
 
-            // Layer 3: Long-Press Floating Quick Menu (kept mounted for matching animated close)
+            // Layer 3A (Top Overlay Layer): Home Long-Press Floating Quick Menu
             val pendingTasks = remember(settings.tasks) { settings.tasks.count { !it.isDone } }
             val focusSub = if (settings.focusSession.isRunning) {
                 "${formatCountdown(focusRemainingMillis)} left"
@@ -667,6 +845,139 @@ private fun HomeWithDrawerHost(
                 onOpenColorSelector = onOpenColorSelector,
                 onDismiss = { onShowLongPressMenuChange(false) }
             )
+
+            // Layer 3B (Top Overlay Layer): App Drawer Long-Press Action Menu
+            activeMenuApp?.let { app ->
+                AppActionBottomSheet(
+                    visible = isAppMenuVisible,
+                    app = app,
+                    isFav = app.packageName in settings.favoritePackages,
+                    isLocked = app.packageName in settings.lockedPackages,
+                    isDistracting = app.packageName in settings.distractingPackages,
+                    isHidden = app.packageName in settings.hiddenPackages,
+                    limitMin = settings.dailyLimitsMinutes[app.packageName],
+                    onToggleFavorite = { viewModel.toggleFavorite(app.packageName) },
+                    onToggleLocked = {
+                        val isLocked = app.packageName in settings.lockedPackages
+                        if (!isLocked && !settings.hasPasswordSet) {
+                            isAppMenuVisible = false
+                            missingRequirementDialog =
+                                "Set an App Lock password in Settings first before locking apps." to {
+                                    closeDrawerAndReset()
+                                    onOpenSettings()
+                                }
+                        } else if (!isLocked && !permissionStatus.isAccessibilityReady) {
+                            viewModel.toggleLocked(app.packageName)
+                            isAppMenuVisible = false
+                            missingRequirementDialog =
+                                "App Lock needs Focus Guard Accessibility permission to work. Open Permissions to enable it." to {
+                                    closeDrawerAndReset()
+                                    onOpenPermissions()
+                                }
+                        } else {
+                            viewModel.toggleLocked(app.packageName)
+                        }
+                    },
+                    onToggleDistracting = {
+                        val isDistracting = app.packageName in settings.distractingPackages
+                        viewModel.toggleDistracting(app.packageName)
+                        if (!isDistracting && !permissionStatus.isAccessibilityReady) {
+                            isAppMenuVisible = false
+                            missingRequirementDialog =
+                                "Focus blocking and the 5-second pause need Focus Guard Accessibility permission." to {
+                                    closeDrawerAndReset()
+                                    onOpenPermissions()
+                                }
+                        }
+                    },
+                    onDailyLimit = {
+                        val hasLimit = settings.dailyLimitsMinutes[app.packageName] != null
+                        if (hasLimit) {
+                            viewModel.setDailyLimit(app.packageName, null)
+                        } else if (!permissionStatus.hasUsageAccess || !permissionStatus.isAccessibilityReady) {
+                            isAppMenuVisible = false
+                            missingRequirementDialog =
+                                "Daily time limits require both Usage Access and Focus Guard Accessibility permissions." to {
+                                    closeDrawerAndReset()
+                                    onOpenPermissions()
+                                }
+                        } else {
+                            isAppMenuVisible = false
+                            limitDialogApp = app
+                        }
+                    },
+                    onToggleHidden = { viewModel.toggleHidden(app.packageName) },
+                    onAppInfo = {
+                        isAppMenuVisible = false
+                        PermissionHelper.openAppInfo(context, app.packageName)
+                    },
+                    onUninstall = {
+                        isAppMenuVisible = false
+                        PermissionHelper.openUninstallApp(context, app.packageName)
+                    },
+                    onRequestDismiss = { isAppMenuVisible = false },
+                    onDismissFinished = {
+                        if (!isAppMenuVisible) {
+                            activeMenuApp = null
+                        }
+                    }
+                )
+            }
+
+            // Layer 3C (Top Overlay Layer): In-window Accessibility prompt for swipe-down notification shade
+            AnimatedVisibility(
+                visible = showNotificationShadePrompt,
+                enter = fadeIn(MotionTokens.FadeTween) + slideInVertically { -it },
+                exit = fadeOut(MotionTokens.FadeTween) + slideOutVertically { -it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Notification shade requires Accessibility",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Turn on Focus Guard Accessibility so swiping down on Home opens your notifications.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(onClick = { showNotificationShadePrompt = false }) {
+                                Text("Dismiss")
+                            }
+                            Button(
+                                onClick = {
+                                    showNotificationShadePrompt = false
+                                    onOpenPermissions()
+                                },
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Text("Enable Accessibility")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -689,6 +1000,83 @@ private fun HomeWithDrawerHost(
             },
             dismissButton = {
                 TextButton(onClick = { showFocusPermissionPrompt = false }) {
+                    Text("Later")
+                }
+            }
+        )
+    }
+
+    limitDialogApp?.let { app ->
+        val existing = settings.dailyLimitsMinutes[app.packageName]?.toString() ?: ""
+        var minutesText by remember(app.packageName) { mutableStateOf(existing) }
+
+        AlertDialog(
+            onDismissRequest = { limitDialogApp = null },
+            title = { Text("Daily limit · ${app.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Block this app after how many minutes per day? Blocks even while the app is open.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    OutlinedTextField(
+                        value = minutesText,
+                        onValueChange = { minutesText = it.filter(Char::isDigit).take(3) },
+                        label = { Text("Minutes per day (e.g. 30)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val parsed = minutesText.toIntOrNull()
+                        viewModel.setDailyLimit(app.packageName, if (parsed != null && parsed > 0) parsed else null)
+                        limitDialogApp = null
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (existing.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                viewModel.setDailyLimit(app.packageName, null)
+                                limitDialogApp = null
+                            }
+                        ) {
+                            Text("Remove")
+                        }
+                    }
+                    TextButton(onClick = { limitDialogApp = null }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
+    }
+
+    missingRequirementDialog?.let { (message, action) ->
+        AlertDialog(
+            onDismissRequest = { missingRequirementDialog = null },
+            title = { Text("Setup needed") },
+            text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        missingRequirementDialog = null
+                        action()
+                    }
+                ) {
+                    Text("Open Setup")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { missingRequirementDialog = null }) {
                     Text("Later")
                 }
             }

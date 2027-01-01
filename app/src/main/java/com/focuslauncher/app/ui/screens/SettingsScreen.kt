@@ -1,8 +1,12 @@
 package com.focuslauncher.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,15 +45,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.focuslauncher.app.BuildConfig
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.ThemeMode
 import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.ExpressiveScreenHeader
 import com.focuslauncher.app.ui.theme.ExpressiveShapes
+import com.focuslauncher.app.util.CrashLogger
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -69,9 +78,12 @@ fun SettingsScreen(
     onOpenPermissions: () -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var showPasswordDialog by remember { mutableStateOf(false) }
     var recoveryCodeToDisplay by remember { mutableStateOf<String?>(null) }
     var missingPermissionMessage by remember { mutableStateOf<String?>(null) }
+    var lastCrashLog by remember { mutableStateOf(CrashLogger.getLastCrash(context)) }
+    var crashCopied by remember { mutableStateOf(false) }
 
     val grantedCount = listOf(
         permissionStatus.isAccessibilityReady,
@@ -340,6 +352,88 @@ fun SettingsScreen(
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
+                }
+            }
+        }
+
+        // Crash Log Section
+        SectionLabel("Crash log")
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (lastCrashLog != null) "Last recorded crash" else "No crashes recorded",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = if (lastCrashLog != null) {
+                        "If Focus Launcher ever restarts unexpectedly, copy this log and share it."
+                    } else {
+                        "Uncaught errors are saved automatically here so you can copy them."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                lastCrashLog?.let { logText ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 180.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        ) {
+                            Text(
+                                text = logText,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(
+                                    ClipData.newPlainText("Focus Launcher Crash Log", logText)
+                                )
+                                crashCopied = true
+                            },
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text(if (crashCopied) "Copied" else "Copy")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                CrashLogger.clearLastCrash(context)
+                                lastCrashLog = null
+                                crashCopied = false
+                            },
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text("Clear")
+                        }
+                    }
                 }
             }
         }

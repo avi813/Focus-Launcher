@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,10 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,8 +62,10 @@ import com.focuslauncher.app.ui.theme.RobotoFlexFonts
 
 /**
  * Rewritten Home Screen built to the exact 390dp proportional specification.
- * Wraps content in Density(screenWidthPx / 390f, fontScale = 1f) so every dimension,
- * gap, shape, and font size renders identically across all screen widths.
+ * - Clock digits use tight lineHeight (114sp) with NO fixed-height clipping box so
+ *   every digit is 100% visible on all screen sizes and font weights.
+ * - Tap, long-press, swipe-up, and swipe-down gestures are handled by ONE unified
+ *   gesture handler in MainActivity's HomeWithDrawerHost so nothing can conflict.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -81,10 +79,8 @@ fun FocusHomeScreen(
     onToggleQuickFocus: () -> Unit,
     onOpenFocus: () -> Unit,
     onOpenTasks: () -> Unit,
-    onOpenDrawer: () -> Unit,
-    onLongPressEmptySpace: () -> Unit
+    onOpenDrawer: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
     val reducedMotion = LocalReducedMotion.current
 
     val topTasks = remember(settings.tasks) {
@@ -117,57 +113,41 @@ fun FocusHomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onLongPress = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLongPressEmptySpace()
-                            }
-                        )
-                    }
                     .padding(top = 40.dp, start = 22.dp, end = 22.dp, bottom = 12.dp)
             ) {
-                // 1. Top Row: Stacked 128sp Clock + 148x148 Polar Date Badge (n=9, a=0.055)
+                // 1. Top Row: Stacked 128sp Clock (no fixed-height clipping!) + 148x148 Polar Date Badge
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Box(
-                            modifier = Modifier.height(110.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = clockState.hour,
-                                style = TextStyle(
-                                    fontFamily = RobotoFlexFonts.Clock128W900,
-                                    fontSize = 128.sp,
-                                    letterSpacing = (-5.8).sp,
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    platformStyle = NoFontPaddingStyle
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Box(
-                            modifier = Modifier.height(110.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            Text(
-                                text = clockState.minute,
-                                style = TextStyle(
-                                    fontFamily = RobotoFlexFonts.Clock128W900,
-                                    fontSize = 128.sp,
-                                    letterSpacing = (-5.8).sp,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    platformStyle = NoFontPaddingStyle
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy((-14).dp)) {
+                        Text(
+                            text = clockState.hour,
+                            style = TextStyle(
+                                fontFamily = RobotoFlexFonts.Clock128W900,
+                                fontSize = 128.sp,
+                                lineHeight = 124.sp,
+                                letterSpacing = (-5.8).sp,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                platformStyle = NoFontPaddingStyle
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = clockState.minute,
+                            style = TextStyle(
+                                fontFamily = RobotoFlexFonts.Clock128W900,
+                                fontSize = 128.sp,
+                                lineHeight = 124.sp,
+                                letterSpacing = (-5.8).sp,
+                                color = MaterialTheme.colorScheme.primary,
+                                platformStyle = NoFontPaddingStyle
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
 
                     // Date Badge: 148x148, n=9, a=.055, tertiaryContainer
@@ -419,7 +399,6 @@ private fun HomeFocusCard(
                     )
                 }
 
-                // Round button 84dp, primary, OUTLINED play/stop icon 36dp
                 Box(
                     modifier = Modifier
                         .size(84.dp)
@@ -442,7 +421,6 @@ private fun HomeFocusCard(
                 }
             }
 
-            // Always reserve 6dp gap + 12dp height for the wavy progress bar
             Spacer(modifier = Modifier.height(6.dp))
             Box(
                 modifier = Modifier

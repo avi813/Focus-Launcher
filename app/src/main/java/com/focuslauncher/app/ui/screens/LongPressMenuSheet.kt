@@ -58,11 +58,15 @@ private enum class QuickMenuAnchor {
 }
 
 /**
- * Floating long-press quick menu:
- * - Driven by AnchoredDraggableState with spring(0.85f, 300f)
- * - Follows finger 1:1, preserves swipe velocity on release, interruptible & reversible mid-animation
- * - Matching animated open AND animated close (never disappears instantly)
- * - Pure graphicsLayer translation & alpha
+ * Floating long-press quick menu drawn directly on the top layer of the main window
+ * (no Dialog, Popup, or ModalBottomSheet).
+ *
+ * State machine guarantees:
+ * - Anchors are updated before animateTo() inside the same coroutine.
+ * - reachedOpen becomes true ONLY after sheetState.currentValue reaches OPEN,
+ *   preventing the frame-1 immediate-dismiss bug.
+ * - Backdrop scrim tap is enabled ONLY after reachedOpen is true, so the finger
+ *   release that triggered the long press can never dismiss the menu.
  */
 @Composable
 fun LongPressMenuSheet(
@@ -83,7 +87,14 @@ fun LongPressMenuSheet(
     val sheetState = remember {
         AnchoredDraggableState(initialValue = QuickMenuAnchor.CLOSED)
     }
-    var hasOpened by remember { mutableStateOf(false) }
+    var isMounted by remember { mutableStateOf(false) }
+    var reachedOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(visible) {
+        if (visible) {
+            isMounted = true
+        }
+    }
 
     val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
         state = sheetState,
@@ -101,48 +112,59 @@ fun LongPressMenuSheet(
         label = "quickMenuScrimFade"
     )
 
-    // Keep unmounted once completely closed and hidden
-    if (!visible && !hasOpened && sheetState.currentValue == QuickMenuAnchor.CLOSED) {
+    if (!visible && !isMounted) {
         return
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val travelPx = with(density) { 420.dp.toPx() }.coerceAtMost(constraints.maxHeight.toFloat())
+        val travelPx = with(density) { 440.dp.toPx() }
+            .coerceAtMost(constraints.maxHeight.toFloat())
+            .coerceAtLeast(1f)
 
-        LaunchedEffect(travelPx) {
+        val animSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+
+        LaunchedEffect(visible, travelPx) {
             sheetState.updateAnchors(
                 DraggableAnchors {
                     QuickMenuAnchor.OPEN at 0f
                     QuickMenuAnchor.CLOSED at travelPx
                 }
             )
-        }
-
-        LaunchedEffect(visible, travelPx) {
             if (visible) {
-                hasOpened = true
                 sheetState.animateTo(
                     targetValue = QuickMenuAnchor.OPEN,
-                    animationSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+                    animationSpec = animSpec
                 )
-            } else if (hasOpened) {
+            } else if (isMounted) {
                 sheetState.animateTo(
                     targetValue = QuickMenuAnchor.CLOSED,
-                    animationSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+                    animationSpec = animSpec
                 )
-                hasOpened = false
+                reachedOpen = false
+                isMounted = false
             }
         }
 
+        // Track actual open state so swipe-down dismissal only triggers AFTER the sheet opened
         LaunchedEffect(sheetState.currentValue) {
-            if (hasOpened && visible && sheetState.currentValue == QuickMenuAnchor.CLOSED) {
-                onDismiss()
+            when (sheetState.currentValue) {
+                QuickMenuAnchor.OPEN -> {
+                    reachedOpen = true
+                }
+                QuickMenuAnchor.CLOSED -> {
+                    if (reachedOpen) {
+                        reachedOpen = false
+                        if (visible) {
+                            onDismiss()
+                        } else {
+                            isMounted = false
+                        }
+                    }
+                }
             }
         }
 
-        val isInteractive = visible || sheetState.currentValue != QuickMenuAnchor.CLOSED
-        if (!isInteractive) return@BoxWithConstraints
-
+        // Dimmed backdrop scrim (clicks ignored until sheet has opened)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -157,6 +179,7 @@ fun LongPressMenuSheet(
                 }
                 .background(Color.Black.copy(alpha = 0.56f))
                 .clickable(
+                    enabled = reachedOpen && visible,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onDismiss

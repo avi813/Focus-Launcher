@@ -38,23 +38,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,19 +59,18 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focuslauncher.app.data.AppInfo
 import com.focuslauncher.app.data.LauncherSettings
-import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.AppIcons
 import com.focuslauncher.app.ui.components.ShapedAppIcon
 import com.focuslauncher.app.ui.components.pressSquish
@@ -85,8 +79,6 @@ import com.focuslauncher.app.ui.theme.LocalReducedMotion
 import com.focuslauncher.app.ui.theme.MotionTokens
 import com.focuslauncher.app.ui.theme.NoFontPaddingStyle
 import com.focuslauncher.app.ui.theme.RobotoFlexFonts
-import com.focuslauncher.app.util.PermissionHelper
-import kotlinx.coroutines.launch
 
 @Immutable
 private data class DrawerRowItem(
@@ -105,35 +97,25 @@ private enum class ActionSheetAnchor {
  * Material 3 Expressive App Drawer:
  * - LazyColumn with ONE item per app row, stable key + contentType, default Android fling
  * - Clean header: "Apps" + close chevron only (hidden-apps toggle lives in Settings)
- * - Custom finger-following spring AppActionBottomSheet matching Task 2 specification
- * - Bottom search bar with ZERO auto-focus
+ * - Long-pressing an app calls onLongPressApp so MainActivity renders AppActionBottomSheet
+ *   on the absolute top overlay layer inside the main window (no Dialog/Popup/ModalBottomSheet).
+ * - Bottom search bar with ZERO auto-focus; Enter/Go launches the top match.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppDrawerScreen(
     settings: LauncherSettings,
-    permissionStatus: PermissionStatus,
     installedApps: List<AppInfo>,
     query: String,
     onQueryChange: (String) -> Unit,
     listState: LazyListState,
-    openProgressProvider: () -> Float,
     onLaunchApp: (String) -> Unit,
-    onToggleFavorite: (String) -> Unit,
-    onToggleHidden: (String) -> Unit,
-    onToggleLocked: (String) -> Unit,
-    onToggleDistracting: (String) -> Unit,
-    onSetDailyLimit: (String, Int?) -> Unit,
-    onOpenPermissions: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onLongPressApp: (AppInfo) -> Unit,
     onClose: () -> Unit,
+    headerDragModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    var activeMenuApp by remember { mutableStateOf<AppInfo?>(null) }
-    var isMenuVisible by remember { mutableStateOf(false) }
-    var limitDialogApp by remember { mutableStateOf<AppInfo?>(null) }
-    var missingRequirementDialog by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    val haptic = LocalHapticFeedback.current
 
     val filteredApps = remember(installedApps, settings.hiddenPackages, settings.showHiddenApps, query) {
         val trimmed = query.trim().lowercase()
@@ -171,18 +153,23 @@ fun AppDrawerScreen(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        Surface(
-            shape = ExpressiveShapes.DrawerSheetShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier.fillMaxSize()
+    Surface(
+        shape = ExpressiveShapes.DrawerSheetShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
+            // Draggable header area (handle + "Apps" + close button)
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .imePadding()
+                    .fillMaxWidth()
+                    .then(headerDragModifier)
             ) {
                 // Drag handle pill
                 Box(
@@ -236,308 +223,171 @@ fun AppDrawerScreen(
                         )
                     }
                 }
+            }
 
-                // Flat LazyColumn: ONE item per app row, stable key + contentType, default Android fling
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
-                ) {
-                    if (drawerRows.isEmpty()) {
-                        item(key = "empty_state", contentType = "empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No matching apps",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+            // Flat LazyColumn: ONE item per app row, stable key + contentType, default Android fling
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
+            ) {
+                if (drawerRows.isEmpty()) {
+                    item(key = "empty_state", contentType = "empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No matching apps",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    } else {
-                        items(
-                            items = drawerRows,
-                            key = { it.app.packageName },
-                            contentType = { "app_row" }
-                        ) { rowItem ->
-                            val app = rowItem.app
-                            val isFav = app.packageName in settings.favoritePackages
-                            val isLocked = app.packageName in settings.lockedPackages
-                            val isDistracting = app.packageName in settings.distractingPackages
-                            val isHidden = app.packageName in settings.hiddenPackages
-                            val limitMin = settings.dailyLimitsMinutes[app.packageName]
+                    }
+                } else {
+                    items(
+                        items = drawerRows,
+                        key = { it.app.packageName },
+                        contentType = { "app_row" }
+                    ) { rowItem ->
+                        val app = rowItem.app
+                        val isFav = app.packageName in settings.favoritePackages
+                        val isLocked = app.packageName in settings.lockedPackages
+                        val isDistracting = app.packageName in settings.distractingPackages
+                        val isHidden = app.packageName in settings.hiddenPackages
+                        val limitMin = settings.dailyLimitsMinutes[app.packageName]
 
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = rowItem.topSpacing),
-                                verticalAlignment = Alignment.CenterVertically
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = rowItem.topSpacing),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier.width(26.dp),
+                                contentAlignment = Alignment.CenterStart
                             ) {
-                                Box(
-                                    modifier = Modifier.width(26.dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (rowItem.letterLabel != null) {
-                                        Text(
-                                            text = rowItem.letterLabel,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontWeight = FontWeight.ExtraBold
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(start = 4.dp)
-                                        )
-                                    }
-                                }
-
-                                Box(modifier = Modifier.weight(1f)) {
-                                    DrawerAppRow(
-                                        app = app,
-                                        shape = rowItem.shape,
-                                        isFav = isFav,
-                                        isLocked = isLocked,
-                                        isDistracting = isDistracting,
-                                        isHidden = isHidden,
-                                        limitMinutes = limitMin,
-                                        onClick = { onLaunchApp(app.packageName) },
-                                        onLongClick = {
-                                            activeMenuApp = app
-                                            isMenuVisible = true
-                                        }
+                                if (rowItem.letterLabel != null) {
+                                    Text(
+                                        text = rowItem.letterLabel,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(start = 4.dp)
                                     )
                                 }
                             }
+
+                            Box(modifier = Modifier.weight(1f)) {
+                                DrawerAppRow(
+                                    app = app,
+                                    shape = rowItem.shape,
+                                    isFav = isFav,
+                                    isLocked = isLocked,
+                                    isDistracting = isDistracting,
+                                    isHidden = isHidden,
+                                    limitMinutes = limitMin,
+                                    onClick = { onLaunchApp(app.packageName) },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongPressApp(app)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
+            }
 
-                // Bottom Search Bar — NEVER auto-focused (user taps to open keyboard)
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            // Bottom Search Bar — NEVER auto-focused (user taps to open keyboard)
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .height(54.dp)
+            ) {
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .height(54.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
+                    Icon(
+                        imageVector = AppIcons.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
 
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    text = "Search apps",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            BasicTextField(
-                                value = query,
-                                onValueChange = onQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        filteredApps.firstOrNull()?.let { onLaunchApp(it.packageName) }
-                                    }
-                                ),
-                                modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = "Search apps",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(
+                                onGo = {
+                                    filteredApps.firstOrNull()?.let { onLaunchApp(it.packageName) }
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
-                        if (query.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onQueryChange("") },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Close,
-                                    contentDescription = "Clear search",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Task 2: Slide-up spring App Long-Press Menu with animated open & animated close
-        activeMenuApp?.let { app ->
-            AppActionBottomSheet(
-                visible = isMenuVisible,
-                app = app,
-                isFav = app.packageName in settings.favoritePackages,
-                isLocked = app.packageName in settings.lockedPackages,
-                isDistracting = app.packageName in settings.distractingPackages,
-                isHidden = app.packageName in settings.hiddenPackages,
-                limitMin = settings.dailyLimitsMinutes[app.packageName],
-                onToggleFavorite = { onToggleFavorite(app.packageName) },
-                onToggleLocked = {
-                    val isLocked = app.packageName in settings.lockedPackages
-                    if (!isLocked && !settings.hasPasswordSet) {
-                        isMenuVisible = false
-                        missingRequirementDialog =
-                            "Set an App Lock password in Settings first before locking apps." to onOpenSettings
-                    } else if (!isLocked && !permissionStatus.isAccessibilityReady) {
-                        onToggleLocked(app.packageName)
-                        isMenuVisible = false
-                        missingRequirementDialog =
-                            "App Lock needs Focus Guard Accessibility permission to work. Open Permissions to enable it." to onOpenPermissions
-                    } else {
-                        onToggleLocked(app.packageName)
-                    }
-                },
-                onToggleDistracting = {
-                    val isDistracting = app.packageName in settings.distractingPackages
-                    onToggleDistracting(app.packageName)
-                    if (!isDistracting && !permissionStatus.isAccessibilityReady) {
-                        isMenuVisible = false
-                        missingRequirementDialog =
-                            "Focus blocking and the 5-second pause need Focus Guard Accessibility permission." to onOpenPermissions
-                    }
-                },
-                onDailyLimit = {
-                    val hasLimit = settings.dailyLimitsMinutes[app.packageName] != null
-                    if (hasLimit) {
-                        onSetDailyLimit(app.packageName, null)
-                    } else if (!permissionStatus.hasUsageAccess || !permissionStatus.isAccessibilityReady) {
-                        isMenuVisible = false
-                        missingRequirementDialog =
-                            "Daily time limits require both Usage Access and Focus Guard Accessibility permissions." to onOpenPermissions
-                    } else {
-                        isMenuVisible = false
-                        limitDialogApp = app
-                    }
-                },
-                onToggleHidden = { onToggleHidden(app.packageName) },
-                onAppInfo = {
-                    isMenuVisible = false
-                    PermissionHelper.openAppInfo(context, app.packageName)
-                },
-                onUninstall = {
-                    isMenuVisible = false
-                    PermissionHelper.openUninstallApp(context, app.packageName)
-                },
-                onRequestDismiss = { isMenuVisible = false },
-                onDismissFinished = {
-                    if (!isMenuVisible) {
-                        activeMenuApp = null
-                    }
-                }
-            )
-        }
-    }
-
-    limitDialogApp?.let { app ->
-        val existing = settings.dailyLimitsMinutes[app.packageName]?.toString() ?: ""
-        var minutesText by remember(app.packageName) { mutableStateOf(existing) }
-
-        AlertDialog(
-            onDismissRequest = { limitDialogApp = null },
-            title = { Text("Daily limit · ${app.label}") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Block this app after how many minutes per day? Blocks even while the app is open.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    OutlinedTextField(
-                        value = minutesText,
-                        onValueChange = { minutesText = it.filter(Char::isDigit).take(3) },
-                        label = { Text("Minutes per day (e.g. 30)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val parsed = minutesText.toIntOrNull()
-                        onSetDailyLimit(app.packageName, if (parsed != null && parsed > 0) parsed else null)
-                        limitDialogApp = null
-                    }
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (existing.isNotEmpty()) {
-                        TextButton(
-                            onClick = {
-                                onSetDailyLimit(app.packageName, null)
-                                limitDialogApp = null
-                            }
+                    if (query.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onQueryChange("") },
+                            modifier = Modifier.size(32.dp)
                         ) {
-                            Text("Remove")
+                            Icon(
+                                imageVector = AppIcons.Close,
+                                contentDescription = "Clear search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
-                    TextButton(onClick = { limitDialogApp = null }) {
-                        Text("Cancel")
-                    }
                 }
             }
-        )
-    }
-
-    missingRequirementDialog?.let { (message, action) ->
-        AlertDialog(
-            onDismissRequest = { missingRequirementDialog = null },
-            title = { Text("Setup needed") },
-            text = { Text(message, style = MaterialTheme.typography.bodyMedium) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        missingRequirementDialog = null
-                        action()
-                    }
-                ) {
-                    Text("Open Setup")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { missingRequirementDialog = null }) {
-                    Text("Later")
-                }
-            }
-        )
+        }
     }
 }
 
 /**
- * Task 2: Slide-up bottom sheet with spring(0.85f, 300f), near-black surface,
- * finger-following drag with velocity preservation, interruptible & reversible mid-animation,
- * and matching animated close.
+ * Slide-up App Long-Press Menu drawn on the top overlay layer of the main window
+ * (no Dialog, Popup, or ModalBottomSheet).
+ *
+ * State machine guarantees:
+ * - Anchors are updated before animateTo() inside the same coroutine.
+ * - reachedOpen becomes true ONLY after sheetState.currentValue reaches OPEN,
+ *   preventing the frame-1 flicker/immediate-dismiss bug.
+ * - Backdrop scrim tap is enabled ONLY after reachedOpen is true, so lifting the
+ *   finger after long-pressing an app can never accidentally dismiss the menu.
  */
 @Composable
-private fun AppActionBottomSheet(
+fun AppActionBottomSheet(
     visible: Boolean,
     app: AppInfo,
     isFav: Boolean,
@@ -557,12 +407,11 @@ private fun AppActionBottomSheet(
 ) {
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
-    val scope = rememberCoroutineScope()
 
     val sheetState = remember(app.packageName) {
         AnchoredDraggableState(initialValue = ActionSheetAnchor.CLOSED)
     }
-    var hasOpenedOnce by remember(app.packageName) { mutableStateOf(false) }
+    var reachedOpen by remember(app.packageName) { mutableStateOf(false) }
 
     val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
         state = sheetState,
@@ -575,38 +424,49 @@ private fun AppActionBottomSheet(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val sheetTravelPx = with(density) { 560.dp.toPx() }.coerceAtMost(constraints.maxHeight.toFloat())
+        val sheetTravelPx = with(density) { 560.dp.toPx() }
+            .coerceAtMost(constraints.maxHeight.toFloat())
+            .coerceAtLeast(1f)
 
-        LaunchedEffect(sheetTravelPx) {
+        val animSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+
+        LaunchedEffect(visible, sheetTravelPx) {
             sheetState.updateAnchors(
                 DraggableAnchors {
                     ActionSheetAnchor.OPEN at 0f
                     ActionSheetAnchor.CLOSED at sheetTravelPx
                 }
             )
-        }
-
-        LaunchedEffect(visible, sheetTravelPx) {
             if (visible) {
-                hasOpenedOnce = true
                 sheetState.animateTo(
                     targetValue = ActionSheetAnchor.OPEN,
-                    animationSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+                    animationSpec = animSpec
                 )
-            } else if (hasOpenedOnce) {
+            } else {
                 sheetState.animateTo(
                     targetValue = ActionSheetAnchor.CLOSED,
-                    animationSpec = if (reducedMotion) MotionTokens.FadeTween else MotionTokens.SheetSpring
+                    animationSpec = animSpec
                 )
+                reachedOpen = false
                 onDismissFinished()
             }
         }
 
-        // If user swiped the sheet all the way down, notify parent
+        // Only dismiss on swipe-down AFTER the sheet has genuinely reached OPEN
         LaunchedEffect(sheetState.currentValue) {
-            if (hasOpenedOnce && sheetState.currentValue == ActionSheetAnchor.CLOSED) {
-                if (visible) onRequestDismiss()
-                onDismissFinished()
+            when (sheetState.currentValue) {
+                ActionSheetAnchor.OPEN -> {
+                    reachedOpen = true
+                }
+                ActionSheetAnchor.CLOSED -> {
+                    if (reachedOpen) {
+                        reachedOpen = false
+                        if (visible) {
+                            onRequestDismiss()
+                        }
+                        onDismissFinished()
+                    }
+                }
             }
         }
 
@@ -616,7 +476,7 @@ private fun AppActionBottomSheet(
             label = "appMenuScrimFade"
         )
 
-        // Dimmed backdrop scrim
+        // Dimmed backdrop scrim (clicks ignored until sheet has opened)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -631,6 +491,7 @@ private fun AppActionBottomSheet(
                 }
                 .background(Color.Black.copy(alpha = 0.62f))
                 .clickable(
+                    enabled = reachedOpen && visible,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onRequestDismiss

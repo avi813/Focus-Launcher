@@ -160,6 +160,7 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         repository = FocusRepository(applicationContext)
         usageStatsHelper = UsageStatsHelper(applicationContext)
 
+        activeInstance = this
         _isRunning.value = true
 
         serviceScope.launch {
@@ -330,6 +331,7 @@ class FocusGuardAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         _isRunning.value = false
         cancelDailyLimitCallback()
         GuardEngine.onBiometricResult = null
@@ -513,8 +515,22 @@ class FocusGuardAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        @Volatile
+        private var activeInstance: FocusGuardAccessibilityService? = null
+
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        /**
+         * Opens the system notification shade via the active Accessibility Service.
+         * Returns false if the service is not currently enabled/connected.
+         */
+        fun expandNotifications(): Boolean {
+            val service = activeInstance ?: return false
+            return runCatching {
+                service.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            }.getOrDefault(false)
+        }
     }
 }
 
