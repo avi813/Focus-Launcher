@@ -10,27 +10,23 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /**
- * Caches MaterialShapes and segmented list shapes so polygon paths are never rebuilt per frame.
+ * Provides Material 3 Expressive polygon shapes (internally remembered by MaterialShapes.toShape())
+ * and cached segmented list / asymmetric card shapes so paths are never rebuilt per frame.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 object ExpressiveShapes {
 
-    val Cookie9SidedShape: Shape by lazy { MaterialShapes.Cookie9Sided.toShape() }
-    val Clover4LeafShape: Shape by lazy { MaterialShapes.Clover4Leaf.toShape() }
-    val CircleShape: Shape by lazy { MaterialShapes.Circle.toShape() }
-    val SunnyShape: Shape by lazy { MaterialShapes.Sunny.toShape() }
+    @Composable
+    fun cookie9SidedShape(): Shape = MaterialShapes.Cookie9Sided.toShape()
 
-    private val AppBadgeShapes: List<Shape> by lazy {
-        listOf(Cookie9SidedShape, Clover4LeafShape, CircleShape, SunnyShape)
-    }
+    @Composable
+    fun clover4LeafShape(): Shape = MaterialShapes.Clover4Leaf.toShape()
 
-    /**
-     * Deterministic per-app shape so every app keeps the exact same shape everywhere.
-     */
-    fun shapeForPackage(packageName: String): Shape {
-        val idx = (packageName.hashCode() and 0x7FFFFFFF) % AppBadgeShapes.size
-        return AppBadgeShapes[idx]
-    }
+    @Composable
+    fun circleShape(): Shape = MaterialShapes.Circle.toShape()
+
+    @Composable
+    fun sunnyShape(): Shape = MaterialShapes.Sunny.toShape()
 
     fun badgeToneIndexForPackage(packageName: String): Int {
         return ((packageName.hashCode() ushr 3) and 0x7FFFFFFF) % 3
@@ -79,7 +75,17 @@ object ExpressiveShapes {
     )
 }
 
+/**
+ * Deterministic per-app MaterialShapes badge so every app keeps the exact same shape everywhere.
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun rememberPackageShape(packageName: String): Shape {
-    return remember(packageName) { ExpressiveShapes.shapeForPackage(packageName) }
+    val idx = remember(packageName) { (packageName.hashCode() and 0x7FFFFFFF) % 4 }
+    return when (idx) {
+        0 -> MaterialShapes.Cookie9Sided.toShape()
+        1 -> MaterialShapes.Clover4Leaf.toShape()
+        2 -> MaterialShapes.Circle.toShape()
+        else -> MaterialShapes.Sunny.toShape()
+    }
 }

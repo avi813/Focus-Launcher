@@ -305,7 +305,7 @@ private fun PresetColorTile(
                         scaleX = scale
                         scaleY = scale
                     }
-                    .clip(if (selected) ExpressiveShapes.Cookie9SidedShape else CircleShape)
+                    .clip(if (selected) ExpressiveShapes.cookie9SidedShape() else CircleShape)
                     .background(Color(preset.argb))
             )
 

@@ -123,7 +123,7 @@ fun SettingsScreen(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(ExpressiveShapes.Cookie9SidedShape)
+                            .clip(ExpressiveShapes.cookie9SidedShape())
                             .background(Color(settings.accentColorArgb))
                     )
                 }
@@ -276,7 +276,7 @@ fun SettingsScreen(
                 title = "Default Home App",
                 ok = permissionStatus.isDefaultLauncher,
                 shape = ExpressiveShapes.segmentedItemShape(0, 5),
-                onClick = { PermissionHelper.openDefaultHomeSettings(context) }
+                onClick = { PermissionHelper.openHomeSettings(context) }
             )
             PermissionRow(
                 title = "Focus Guard Accessibility",
@@ -294,7 +294,7 @@ fun SettingsScreen(
                 title = "Unrestricted Battery",
                 ok = permissionStatus.isBatteryUnrestricted,
                 shape = ExpressiveShapes.segmentedItemShape(3, 5),
-                onClick = { PermissionHelper.openBatteryOptimizationSettings(context) }
+                onClick = { PermissionHelper.openMiuiBatterySaverSettings(context) }
             )
             Surface(
                 onClick = onOpenOnboarding,

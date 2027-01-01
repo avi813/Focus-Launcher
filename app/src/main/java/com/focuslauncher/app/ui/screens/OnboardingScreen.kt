@@ -68,7 +68,7 @@ fun OnboardingScreen(
                 isDone = permissionStatus.isDefaultLauncher,
                 shape = ExpressiveShapes.segmentedItemShape(0, 4),
                 actionLabel = "Set Default Home",
-                onAction = { PermissionHelper.openDefaultHomeSettings(context) }
+                onAction = { PermissionHelper.openHomeSettings(context) }
             )
 
             SetupStepCard(
@@ -98,9 +98,9 @@ fun OnboardingScreen(
                 isDone = permissionStatus.isBatteryUnrestricted,
                 shape = ExpressiveShapes.segmentedItemShape(3, 4),
                 actionLabel = "Open App Settings",
-                onAction = { PermissionHelper.openAppDetailsSettings(context) },
+                onAction = { PermissionHelper.openAppInfo(context) },
                 secondaryLabel = "MIUI Autostart",
-                onSecondaryAction = { PermissionHelper.openMiuiAutostart(context) }
+                onSecondaryAction = { PermissionHelper.openMiuiAutostartSettings(context) }
             )
         }
 

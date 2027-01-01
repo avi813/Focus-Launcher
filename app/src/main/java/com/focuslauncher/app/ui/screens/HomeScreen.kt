@@ -167,7 +167,7 @@ fun HomeScreen(
                 Box(
                     modifier = Modifier
                         .size(dateBadgeSize)
-                        .clip(ExpressiveShapes.Cookie9SidedShape)
+                        .clip(ExpressiveShapes.cookie9SidedShape())
                         .background(MaterialTheme.colorScheme.tertiaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
