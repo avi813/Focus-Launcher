@@ -141,6 +141,8 @@ class FocusGuardAccessibilityService : AccessibilityService() {
     private var activeOverlayReason: GuardBlockReason? = null
 
     private var currentRealForegroundPackage: String? = null
+    private var foregroundSessionStartMillis: Long = 0L
+    private var foregroundBaseUsedMillis: Long = 0L
     private var pendingLimitRunnable: Runnable? = null
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -148,6 +150,8 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                 cancelDailyLimitCallback()
                 currentRealForegroundPackage = null
+                foregroundSessionStartMillis = 0L
+                foregroundBaseUsedMillis = 0L
                 GuardEngine.onScreenOff()
                 dismissOverlay()
             }
@@ -207,8 +211,11 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         if (pkg == packageName) {
             if (className == MainActivity::class.java.name) {
                 cancelDailyLimitCallback()
+                val prev = currentRealForegroundPackage
                 currentRealForegroundPackage = null
-                GuardEngine.onRealForegroundAppChanged(null)
+                foregroundSessionStartMillis = 0L
+                foregroundBaseUsedMillis = 0L
+                GuardEngine.onRealForegroundAppChanged(prev, null, usageStatsHelper)
                 dismissOverlay()
             }
             return
@@ -222,11 +229,23 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         // 3. Real third-party app foreground transition
         if (pkg != currentRealForegroundPackage) {
             cancelDailyLimitCallback()
+            val prev = currentRealForegroundPackage
             currentRealForegroundPackage = pkg
-            GuardEngine.onRealForegroundAppChanged(pkg)
+            foregroundSessionStartMillis = System.currentTimeMillis()
+            foregroundBaseUsedMillis = usageStatsHelper.getTodayForegroundMillisForPackage(pkg)
+            GuardEngine.onRealForegroundAppChanged(prev, pkg, usageStatsHelper)
         }
 
         evaluateForegroundApp(pkg)
+    }
+
+    private fun effectiveTodayUsedMillis(pkg: String): Long {
+        val queried = usageStatsHelper.getTodayForegroundMillisForPackage(pkg)
+        if (pkg != currentRealForegroundPackage || foregroundSessionStartMillis <= 0L) {
+            return queried
+        }
+        val elapsed = (System.currentTimeMillis() - foregroundSessionStartMillis).coerceAtLeast(0L)
+        return maxOf(queried, foregroundBaseUsedMillis + elapsed)
     }
 
     private fun evaluateForegroundApp(pkg: String) {
@@ -236,7 +255,8 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             packageName = pkg,
             appLabel = label,
             appCategory = category,
-            usageStatsHelper = usageStatsHelper
+            usageStatsHelper = usageStatsHelper,
+            overrideUsedMillis = effectiveTodayUsedMillis(pkg)
         )
 
         if (decision != null) {
@@ -263,8 +283,12 @@ class FocusGuardAccessibilityService : AccessibilityService() {
      */
     private fun scheduleDailyLimitIfNeeded(pkg: String) {
         cancelDailyLimitCallback()
-        val remaining = GuardEngine.remainingDailyLimitMillis(pkg, usageStatsHelper) ?: return
-        val delayMs = remaining.coerceAtLeast(1_500L)
+        val remaining = GuardEngine.remainingDailyLimitMillis(
+            packageName = pkg,
+            usageStatsHelper = usageStatsHelper,
+            overrideUsedMillis = effectiveTodayUsedMillis(pkg)
+        ) ?: return
+        val delayMs = remaining.coerceAtLeast(500L)
         val runnable = Runnable {
             pendingLimitRunnable = null
             if (currentRealForegroundPackage == pkg && !GuardEngine.biometricInProgress) {
@@ -508,8 +532,11 @@ class FocusGuardAccessibilityService : AccessibilityService() {
 
     private fun returnHome() {
         cancelDailyLimitCallback()
+        val prev = currentRealForegroundPackage
         currentRealForegroundPackage = null
-        GuardEngine.onRealForegroundAppChanged(null)
+        foregroundSessionStartMillis = 0L
+        foregroundBaseUsedMillis = 0L
+        GuardEngine.onRealForegroundAppChanged(prev, null, usageStatsHelper)
         dismissOverlay()
         performGlobalAction(GLOBAL_ACTION_HOME)
     }
@@ -589,12 +616,19 @@ private fun HardBlockOverlayCard(
     decision: GuardDecision,
     onReturnHome: () -> Unit
 ) {
+    val isDailyLimit = decision.reason == GuardBlockReason.DAILY_LIMIT_REACHED
     val badgeText = when (decision.reason) {
         GuardBlockReason.FOCUS_MODE -> "FOCUS MODE"
         GuardBlockReason.SCHEDULED_BLOCK -> "SCHEDULED BLOCK"
-        GuardBlockReason.DAILY_LIMIT_REACHED -> "DAILY LIMIT REACHED"
+        GuardBlockReason.DAILY_LIMIT_REACHED -> "DAILY LIMIT OVER"
         else -> "BLOCKED"
     }
+    val headlineText = if (isDailyLimit) {
+        "Time's up for ${decision.appLabel}"
+    } else {
+        "${decision.appLabel} is paused"
+    }
+    val buttonText = if (isDailyLimit) "Close & Go Home" else "Return to Focus Launcher"
 
     Column(
         modifier = Modifier
@@ -605,12 +639,20 @@ private fun HardBlockOverlayCard(
     ) {
         Surface(
             shape = RoundedCornerShape(50),
-            color = MaterialTheme.colorScheme.primaryContainer
+            color = if (isDailyLimit) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.primaryContainer
+            }
         ) {
             Text(
                 text = badgeText,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = if (isDailyLimit) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                },
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
             )
         }
@@ -623,7 +665,7 @@ private fun HardBlockOverlayCard(
         )
 
         Text(
-            text = "${decision.appLabel} is paused",
+            text = headlineText,
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center
@@ -645,7 +687,7 @@ private fun HardBlockOverlayCard(
                 .fillMaxWidth()
                 .height(52.dp)
         ) {
-            Text("Return to Focus Launcher")
+            Text(buttonText)
         }
     }
 }

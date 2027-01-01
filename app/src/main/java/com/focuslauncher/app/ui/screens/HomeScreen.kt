@@ -94,7 +94,7 @@ fun FocusHomeScreen(
         val byPkg = installedApps.associateBy { it.packageName }
         val explicit = settings.favoritePackages.mapNotNull { byPkg[it] }
         if (explicit.isNotEmpty() || settings.favoritesCustomized) {
-            explicit.take(6)
+            explicit.take(5)
         } else {
             AppRepository.resolveDefaultFavorites(installedApps)
         }
@@ -572,7 +572,7 @@ private fun HomeFavouritesRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val itemWidth = if (apps.size <= 4) 72.dp else (346f / apps.size).dp
-    val badgeSize = if (apps.size <= 4) 64.dp else 54.dp
+    val badgeSize = if (apps.size <= 4) 64.dp else 58.dp
 
     Row(
         modifier = Modifier.fillMaxWidth(),

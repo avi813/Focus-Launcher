@@ -76,7 +76,7 @@ class FocusRepository(context: Context) {
         }
         val pwHash = prefs[Keys.PASSWORD_HASH].orEmpty()
         val pwSalt = prefs[Keys.PASSWORD_SALT].orEmpty()
-        val favList = decodeStringList(prefs[Keys.FAVORITE_PACKAGES])
+        val favList = decodeStringList(prefs[Keys.FAVORITE_PACKAGES]).take(5)
 
         LauncherSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
@@ -163,7 +163,7 @@ class FocusRepository(context: Context) {
             }
             if (current.contains(packageName)) {
                 current.remove(packageName)
-            } else if (current.size < 6) {
+            } else if (current.size < 5) {
                 current.add(packageName)
             }
             prefs[Keys.FAVORITES_CUSTOMIZED] = true

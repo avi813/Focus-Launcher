@@ -13,7 +13,8 @@ import java.util.Calendar
 import java.util.Locale
 
 /**
- * Computes accurate per-app daily usage and 7-day screen time summaries using UsageEvents.
+ * Computes accurate per-app daily usage, 7-day screen time summaries, and
+ * closed-vs-minimized lifecycle detection using UsageEvents.
  */
 class UsageStatsHelper(context: Context) {
 
@@ -47,6 +48,41 @@ class UsageStatsHelper(context: Context) {
         val now = System.currentTimeMillis()
         val totals = computeForegroundDurations(startOfDay, now)
         return totals[packageName] ?: 0L
+    }
+
+    /**
+     * Returns true if [packageName] had an ACTIVITY_DESTROYED event after leaving the foreground
+     * (e.g. user pressed Back to exit the app or swiped it closed from the App Switcher),
+     * and false if it was merely minimized or kept alive in the App Switcher.
+     */
+    fun wasPackageClosedSince(packageName: String, leftForegroundAtMillis: Long): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+        if (!hasUsageAccess() || usageStatsManager == null) return false
+
+        val now = System.currentTimeMillis()
+        val queryStart = (leftForegroundAtMillis - 1_500L).coerceAtLeast(0L)
+        val events = runCatching { usageStatsManager.queryEvents(queryStart, now) }.getOrNull()
+            ?: return false
+
+        var closedAfterLastSession = false
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.packageName != packageName) continue
+
+            val type = event.eventType
+            val isResumed = type == UsageEvents.Event.ACTIVITY_RESUMED ||
+                @Suppress("DEPRECATION")
+                (type == UsageEvents.Event.MOVE_TO_FOREGROUND)
+
+            if (isResumed && event.timeStamp <= leftForegroundAtMillis + 250L) {
+                // Sub-activity destroyed while user was still inside the app before minimizing
+                closedAfterLastSession = false
+            } else if (type == UsageEvents.Event.ACTIVITY_DESTROYED) {
+                closedAfterLastSession = true
+            }
+        }
+        return closedAfterLastSession
     }
 
     suspend fun buildScreenTimeReport(labelResolver: (String) -> String): ScreenTimeReport =

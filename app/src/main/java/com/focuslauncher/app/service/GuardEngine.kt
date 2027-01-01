@@ -35,9 +35,10 @@ object GuardEngine {
     private const val SYSTEM_SETTINGS_PACKAGE = "com.android.settings"
     private const val PAUSE_GRACE_MILLIS = 10L * 60_000L
 
-    // Currently unlocked foreground app (cleared when user truly leaves the app OR screen turns off)
-    @Volatile
-    private var activeUnlockedPackage: String? = null
+    // Unlocked packages remain unlocked while minimized / kept in the app switcher,
+    // and only re-lock when the app is actually closed (ACTIVITY_DESTROYED) or screen turns off.
+    private val unlockedPackages = ConcurrentHashMap.newKeySet<String>()
+    private val leftForegroundAtMillis = ConcurrentHashMap<String, Long>()
 
     // Prevents AccessibilityService from reacting while BiometricBridgeActivity is foregrounded
     @Volatile
@@ -54,17 +55,35 @@ object GuardEngine {
     var onBiometricResult: ((packageName: String, succeeded: Boolean) -> Unit)? = null
 
     fun markUnlockedForCurrentUse(packageName: String) {
-        activeUnlockedPackage = packageName
+        unlockedPackages.add(packageName)
+        leftForegroundAtMillis.remove(packageName)
     }
 
     /**
-     * Called ONLY when a real user app (or Focus Launcher MainActivity) enters the foreground.
-     * Clears the active unlock if the user genuinely switched away from the unlocked app.
+     * Called when the foreground app transitions between real apps or Home.
+     * - Minimizing or switching to another app does NOT clear the unlock.
+     * - Re-entering a previously unlocked app checks whether it was actually closed
+     *   (ACTIVITY_DESTROYED) since it left the foreground; only then is it re-locked.
      */
-    fun onRealForegroundAppChanged(newPackageName: String?) {
-        val unlocked = activeUnlockedPackage
-        if (unlocked != null && newPackageName != unlocked) {
-            activeUnlockedPackage = null
+    fun onRealForegroundAppChanged(
+        previousPackageName: String?,
+        newPackageName: String?,
+        usageStatsHelper: UsageStatsHelper? = null
+    ) {
+        val now = System.currentTimeMillis()
+        if (previousPackageName != null && previousPackageName != newPackageName) {
+            if (unlockedPackages.contains(previousPackageName)) {
+                leftForegroundAtMillis[previousPackageName] = now
+            }
+        }
+
+        if (newPackageName != null && unlockedPackages.contains(newPackageName)) {
+            val leftAt = leftForegroundAtMillis.remove(newPackageName)
+            if (leftAt != null && usageStatsHelper != null) {
+                if (usageStatsHelper.wasPackageClosedSince(newPackageName, leftAt)) {
+                    unlockedPackages.remove(newPackageName)
+                }
+            }
         }
     }
 
@@ -73,7 +92,8 @@ object GuardEngine {
     }
 
     fun onScreenOff() {
-        activeUnlockedPackage = null
+        unlockedPackages.clear()
+        leftForegroundAtMillis.clear()
         pauseGraceUntil.clear()
         biometricInProgress = false
     }
@@ -104,16 +124,18 @@ object GuardEngine {
 
     /**
      * Computes remaining daily limit milliseconds for an app that is allowed right now,
-     * so FocusGuardAccessibilityService can schedule a single delayed block callback (zero polling).
+     * factoring in [overrideUsedMillis] so live foreground usage triggers right on time
+     * even when Android/MIUI delays flushing UsageEvents.
      */
     fun remainingDailyLimitMillis(
         packageName: String,
-        usageStatsHelper: UsageStatsHelper
+        usageStatsHelper: UsageStatsHelper,
+        overrideUsedMillis: Long? = null
     ): Long? {
         val limitMinutes = latestSettings.dailyLimitsMinutes[packageName] ?: return null
         if (limitMinutes <= 0 || !usageStatsHelper.hasUsageAccess()) return null
         val limitMillis = limitMinutes * 60_000L
-        val usedMillis = usageStatsHelper.getTodayForegroundMillisForPackage(packageName)
+        val usedMillis = overrideUsedMillis ?: usageStatsHelper.getTodayForegroundMillisForPackage(packageName)
         return (limitMillis - usedMillis).coerceAtLeast(0L)
     }
 
@@ -122,7 +144,8 @@ object GuardEngine {
         packageName: String,
         appLabel: String,
         appCategory: Int = ApplicationInfo.CATEGORY_UNDEFINED,
-        usageStatsHelper: UsageStatsHelper
+        usageStatsHelper: UsageStatsHelper,
+        overrideUsedMillis: Long? = null
     ): GuardDecision? {
         if (packageName.isBlank()) return null
         if (isNeverBlockPackage(context, packageName)) return null
@@ -159,18 +182,18 @@ object GuardEngine {
             }
         }
 
-        // 3. Daily Time Limit reached (via Usage Access)
+        // 3. Daily Time Limit reached (via Usage Access + live foreground session tracking)
         val limitMinutes = settings.dailyLimitsMinutes[packageName]
         if (limitMinutes != null && limitMinutes > 0 && usageStatsHelper.hasUsageAccess()) {
-            val usedMillis = usageStatsHelper.getTodayForegroundMillisForPackage(packageName)
+            val usedMillis = overrideUsedMillis ?: usageStatsHelper.getTodayForegroundMillisForPackage(packageName)
             if (usedMillis >= limitMinutes * 60_000L) {
-                val usedMinutes = usedMillis / 60_000L
+                val usedMinutes = (usedMillis / 60_000L).coerceAtLeast(limitMinutes.toLong())
                 return GuardDecision(
                     packageName = packageName,
                     appLabel = appLabel,
                     appCategory = appCategory,
                     reason = GuardBlockReason.DAILY_LIMIT_REACHED,
-                    detail = "You reached your ${limitMinutes}m daily limit (${usedMinutes}m used today)."
+                    detail = "Your ${limitMinutes}m daily limit is over (${usedMinutes}m used today)."
                 )
             }
         }
@@ -178,7 +201,7 @@ object GuardEngine {
         // 4. App Lock (locked apps + optional System Settings lock)
         val isLockedTarget = settings.lockedPackages.contains(packageName) ||
             (settings.lockSystemSettings && packageName == SYSTEM_SETTINGS_PACKAGE)
-        if (isLockedTarget && settings.hasPasswordSet && activeUnlockedPackage != packageName) {
+        if (isLockedTarget && settings.hasPasswordSet && !unlockedPackages.contains(packageName)) {
             return GuardDecision(
                 packageName = packageName,
                 appLabel = appLabel,

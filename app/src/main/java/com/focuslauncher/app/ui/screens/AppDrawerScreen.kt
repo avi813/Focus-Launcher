@@ -567,7 +567,7 @@ fun AppActionBottomSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AppActionMenuRow(
                         icon = AppIcons.StarOutlined,
-                        label = if (isFav) "Remove from favourites" else "Add to favourites (max 6)",
+                        label = if (isFav) "Remove from favourites" else "Add to favourites (max 5)",
                         isActive = isFav,
                         onClick = onToggleFavorite
                     )
