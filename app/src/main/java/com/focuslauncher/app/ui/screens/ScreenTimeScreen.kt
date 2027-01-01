@@ -1,9 +1,9 @@
 package com.focuslauncher.app.ui.screens
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,39 +12,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.focuslauncher.app.data.CachedAppIcon
 import com.focuslauncher.app.data.ScreenTimeReport
-import com.focuslauncher.app.ui.components.AppIconView
-import com.focuslauncher.app.ui.components.AppIcons
+import com.focuslauncher.app.ui.components.ExpressiveScreenHeader
+import com.focuslauncher.app.ui.components.ShapedAppIcon
 import com.focuslauncher.app.ui.components.formatDurationShort
+import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.util.PermissionHelper
 
 @Composable
 fun ScreenTimeScreen(
     report: ScreenTimeReport,
-    getCachedIcon: (String) -> ImageBitmap?,
-    loadIcon: suspend (String) -> ImageBitmap?,
+    themedIcons: Boolean,
+    getCachedIcon: (String) -> CachedAppIcon?,
+    loadIcon: suspend (String) -> CachedAppIcon?,
     onRefresh: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -57,145 +55,187 @@ fun ScreenTimeScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(AppIcons.Back, contentDescription = "Back")
-            }
-            Text("Screen Time", style = MaterialTheme.typography.headlineSmall)
-        }
+        ExpressiveScreenHeader(
+            title = "Stats",
+            onBack = onBack
+        )
 
         if (!report.hasPermission) {
-            Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "Usage Access required",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        "Grant Usage Access so Focus Launcher can show your screen time and enforce daily per-app limits. All stats stay 100% offline on your phone.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Button(
+                        onClick = { PermissionHelper.openUsageAccessSettings(context) },
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text("Open Usage Access")
+                    }
+                }
+            }
+        } else {
+            // Today's Total Hero Card
+            Surface(
+                shape = ExpressiveShapes.FocusHeroCardShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Today's screen time",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                    )
+                    Text(
+                        text = formatDurationShort(report.todayTotalMillis),
+                        style = MaterialTheme.typography.displayMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            // 7-Day Bar Chart
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text("Usage Access required", style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        text = "Grant Usage Access to Focus Launcher to view today's screen time, the 7-day chart, and enforce daily per-app time limits.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(onClick = { PermissionHelper.openUsageAccessSettings(context) }) {
-                        Text("Open Usage Access Settings")
-                    }
-                }
-            }
-            return
-        }
-
-        val maxTodayApp = (report.topAppsToday.maxOfOrNull { it.foregroundMillis } ?: 1L).coerceAtLeast(1L)
-        val maxDayMillis = (report.last7Days.maxOfOrNull { it.totalMillis } ?: 1L).coerceAtLeast(1L)
-        val barColor = MaterialTheme.colorScheme.primary
-        val todayBarColor = MaterialTheme.colorScheme.tertiary
-        val trackColor = MaterialTheme.colorScheme.surfaceVariant
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            item(key = "today_total") {
-                Card(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(22.dp)) {
-                        Text(
-                            text = "Today's Screen Time",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = formatDurationShort(report.todayTotalMillis),
-                            style = MaterialTheme.typography.displayMedium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-            }
-
-            item(key = "seven_day_chart") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
+                    Text("Last 7 days", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    val maxMillis = (report.last7Days.maxOfOrNull { it.totalMillis } ?: 1L).coerceAtLeast(1L)
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .height(132.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        Text("Last 7 Days", style = MaterialTheme.typography.titleMedium)
-
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(130.dp)
-                        ) {
-                            val count = report.last7Days.size.coerceAtLeast(1)
-                            val slotWidth = size.width / count
-                            val barWidth = (slotWidth * 0.52f).coerceAtMost(36.dp.toPx())
-                            val corner = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-
-                            report.last7Days.forEachIndexed { idx, point ->
-                                val left = idx * slotWidth + (slotWidth - barWidth) / 2f
-                                // Background track
-                                drawRoundRect(
-                                    color = trackColor,
-                                    topLeft = Offset(left, 0f),
-                                    size = Size(barWidth, size.height),
-                                    cornerRadius = corner
+                        report.last7Days.forEachIndexed { idx, point ->
+                            val fraction = (point.totalMillis.toFloat() / maxMillis.toFloat()).coerceIn(0.08f, 1f)
+                            val isToday = idx == report.last7Days.lastIndex
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Bottom,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .height((94 * fraction).dp)
+                                        .fillMaxWidth(0.56f)
+                                        .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 6.dp, bottomEnd = 6.dp))
+                                        .background(
+                                            if (isToday) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.secondaryContainer
+                                        )
                                 )
-                                val fraction = (point.totalMillis.toFloat() / maxDayMillis.toFloat())
-                                    .coerceIn(0.04f, 1f)
-                                val barHeight = size.height * fraction
-                                drawRoundRect(
-                                    color = if (idx == report.last7Days.lastIndex) todayBarColor else barColor,
-                                    topLeft = Offset(left, size.height - barHeight),
-                                    size = Size(barWidth, barHeight),
-                                    cornerRadius = corner
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = point.dayLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isToday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                    }
+                }
+            }
 
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            report.last7Days.forEach { point ->
+            // Top 5 Apps Today (Segmented)
+            Text("Top apps today", style = MaterialTheme.typography.titleLarge)
+            if (report.topAppsToday.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "No foreground app usage recorded yet today.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(18.dp)
+                    )
+                }
+            } else {
+                val topMax = report.topAppsToday.first().foregroundMillis.coerceAtLeast(1L)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    report.topAppsToday.forEachIndexed { idx, item ->
+                        Surface(
+                            shape = ExpressiveShapes.segmentedItemShape(idx, report.topAppsToday.size),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                ShapedAppIcon(
+                                    packageName = item.packageName,
+                                    label = item.label,
+                                    getCached = getCachedIcon,
+                                    loadIcon = loadIcon,
+                                    themedIcons = themedIcons,
+                                    badgeSize = 42.dp
+                                )
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = point.dayLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = formatDurationShort(point.totalMillis),
-                                        style = MaterialTheme.typography.labelMedium
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = item.label,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = formatDurationShort(item.foregroundMillis),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    LinearProgressIndicator(
+                                        progress = { (item.foregroundMillis.toFloat() / topMax.toFloat()).coerceIn(0f, 1f) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp)),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
                                     )
                                 }
                             }
@@ -203,69 +243,8 @@ fun ScreenTimeScreen(
                     }
                 }
             }
-
-            item(key = "top_apps_header") {
-                Text("Most Used Today", style = MaterialTheme.typography.titleMedium)
-            }
-
-            if (report.topAppsToday.isEmpty()) {
-                item(key = "no_usage") {
-                    Text(
-                        text = "No app usage recorded yet today.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                items(
-                    items = report.topAppsToday,
-                    key = { it.packageName }
-                ) { app ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppIconView(
-                            packageName = app.packageName,
-                            label = app.label,
-                            getCached = getCachedIcon,
-                            loadIcon = loadIcon,
-                            size = 36.dp
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = app.label,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = formatDurationShort(app.foregroundMillis),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = {
-                                    (app.foregroundMillis.toFloat() / maxTodayApp.toFloat()).coerceIn(0f, 1f)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-            }
-
-            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+
+        Spacer(modifier = Modifier.height(12.dp))
     }
 }

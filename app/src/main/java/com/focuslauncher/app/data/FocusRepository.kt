@@ -36,6 +36,9 @@ class FocusRepository(context: Context) {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val ACCENT_COLOR_ARGB = intPreferencesKey("accent_color_argb")
+        val ACCENT_LABEL = stringPreferencesKey("accent_label")
+        val THEMED_ICONS = booleanPreferencesKey("themed_icons")
         val LITE_MODE = booleanPreferencesKey("lite_mode")
         val LITE_MODE_USER_SET = booleanPreferencesKey("lite_mode_user_set")
         val FAVORITE_PACKAGES = stringPreferencesKey("favorite_packages_ordered")
@@ -76,9 +79,12 @@ class FocusRepository(context: Context) {
         LauncherSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             themeMode = prefs[Keys.THEME_MODE]?.let {
-                runCatching { ThemeMode.valueOf(it) }.getOrDefault(ThemeMode.SYSTEM)
-            } ?: ThemeMode.SYSTEM,
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
+                runCatching { ThemeMode.valueOf(it) }.getOrDefault(ThemeMode.DARK)
+            } ?: ThemeMode.DARK,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
+            accentColorArgb = prefs[Keys.ACCENT_COLOR_ARGB] ?: AccentPresets.VIOLET.argb,
+            accentLabel = prefs[Keys.ACCENT_LABEL] ?: AccentPresets.VIOLET.name,
+            themedIcons = prefs[Keys.THEMED_ICONS] ?: true,
             liteMode = liteMode,
             liteModeAutoDetected = isLowRamDevice && !userSetLite,
             favoritePackages = decodeStringList(prefs[Keys.FAVORITE_PACKAGES]),
@@ -124,6 +130,18 @@ class FocusRepository(context: Context) {
         dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
     }
 
+    suspend fun setAccentColor(argb: Int, label: String) {
+        dataStore.edit {
+            it[Keys.ACCENT_COLOR_ARGB] = argb
+            it[Keys.ACCENT_LABEL] = label
+            it[Keys.DYNAMIC_COLOR] = false
+        }
+    }
+
+    suspend fun setThemedIcons(enabled: Boolean) {
+        dataStore.edit { it[Keys.THEMED_ICONS] = enabled }
+    }
+
     suspend fun setLiteMode(enabled: Boolean) {
         dataStore.edit {
             it[Keys.LITE_MODE_USER_SET] = true
@@ -150,7 +168,6 @@ class FocusRepository(context: Context) {
                 current.remove(packageName)
             }
             prefs[Keys.HIDDEN_PACKAGES] = current
-            // Remove from favorites if hidden
             if (current.contains(packageName)) {
                 val favs = decodeStringList(prefs[Keys.FAVORITE_PACKAGES]).filterNot { it == packageName }
                 prefs[Keys.FAVORITE_PACKAGES] = encodeStringList(favs)
@@ -382,8 +399,6 @@ class FocusRepository(context: Context) {
             prefs[Keys.LOCKOUT_UNTIL_MILLIS] = 0L
         }
     }
-
-    // --- Lightweight org.json encoders/decoders (zero extra serialization library) ---
 
     private fun encodeStringList(items: List<String>): String {
         val arr = JSONArray()

@@ -1,13 +1,19 @@
 package com.focuslauncher.app.ui
 
 import android.app.Application
-import androidx.compose.ui.graphics.ImageBitmap
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.compose.runtime.Immutable
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.focuslauncher.app.data.AppInfo
 import com.focuslauncher.app.data.AppRepository
+import com.focuslauncher.app.data.CachedAppIcon
 import com.focuslauncher.app.data.FocusRepository
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.ScreenTimeReport
@@ -16,15 +22,31 @@ import com.focuslauncher.app.data.ThemeMode
 import com.focuslauncher.app.data.UsageStatsHelper
 import com.focuslauncher.app.service.FocusGuardAccessibilityService
 import com.focuslauncher.app.util.PermissionHelper
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+@Immutable
+data class ClockDisplayState(
+    val hour: String = "00",
+    val minute: String = "00",
+    val dayOfWeek: String = "",
+    val dayNumber: String = "",
+    val monthName: String = ""
+)
+
+@Immutable
 data class PermissionStatus(
     val isDefaultLauncher: Boolean = false,
     val isAccessibilityEnabled: Boolean = false,
@@ -48,8 +70,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val installedApps: StateFlow<List<AppInfo>> = appRepository.installedApps
 
-    private val _nowMillis = MutableStateFlow(System.currentTimeMillis())
-    val nowMillis: StateFlow<Long> = _nowMillis.asStateFlow()
+    private val _clockState = MutableStateFlow(buildClockState())
+    val clockState: StateFlow<ClockDisplayState> = _clockState.asStateFlow()
+
+    private val _focusRemainingMillis = MutableStateFlow(0L)
+    val focusRemainingMillis: StateFlow<Long> = _focusRemainingMillis.asStateFlow()
 
     private val _permissionStatus = MutableStateFlow(PermissionStatus())
     val permissionStatus: StateFlow<PermissionStatus> = _permissionStatus.asStateFlow()
@@ -57,31 +82,80 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _screenTimeReport = MutableStateFlow(ScreenTimeReport())
     val screenTimeReport: StateFlow<ScreenTimeReport> = _screenTimeReport.asStateFlow()
 
+    private var focusTickerJob: Job? = null
+
+    private val timeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            _clockState.value = buildClockState()
+        }
+    }
+
     init {
         refreshPermissions()
 
-        // Lightweight UI clock tick (1s when focus timer is active, 15s otherwise)
-        viewModelScope.launch {
-            while (isActive) {
-                val now = System.currentTimeMillis()
-                _nowMillis.value = now
+        // Event-driven clock updates via system ACTION_TIME_TICK (zero idle polling loops)
+        val timeFilter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        }
+        ContextCompat.registerReceiver(
+            appContext,
+            timeReceiver,
+            timeFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
-                val session = settings.value.focusSession
-                if (session.isRunning && session.phaseEndTimeMillis > 0L && now >= session.phaseEndTimeMillis) {
-                    // Auto-transition from work -> break, or stop after break
-                    if (!session.isBreakPhase && session.breakMinutes > 0) {
-                        focusRepository.startFocusSession(
-                            workMinutes = session.workMinutes,
-                            breakMinutes = session.breakMinutes,
-                            isBreak = true
-                        )
+        // Focus countdown coroutine runs ONLY while a focus session is actively ticking
+        viewModelScope.launch {
+            settings
+                .map { it.focusSession }
+                .distinctUntilChanged()
+                .collect { session ->
+                    focusTickerJob?.cancel()
+                    focusTickerJob = null
+                    if (session.isRunning && session.phaseEndTimeMillis > 0L) {
+                        focusTickerJob = viewModelScope.launch {
+                            while (isActive) {
+                                val remaining = (session.phaseEndTimeMillis - System.currentTimeMillis())
+                                    .coerceAtLeast(0L)
+                                _focusRemainingMillis.value = remaining
+                                if (remaining <= 0L) {
+                                    if (!session.isBreakPhase && session.breakMinutes > 0) {
+                                        focusRepository.startFocusSession(
+                                            workMinutes = session.workMinutes,
+                                            breakMinutes = session.breakMinutes,
+                                            isBreak = true
+                                        )
+                                    } else {
+                                        focusRepository.stopFocusSession()
+                                    }
+                                    break
+                                }
+                                delay(1_000L)
+                            }
+                        }
                     } else {
-                        focusRepository.stopFocusSession()
+                        _focusRemainingMillis.value = session.workMinutes * 60_000L
                     }
                 }
-                delay(if (session.isRunning) 1_000L else 15_000L)
-            }
         }
+    }
+
+    private fun buildClockState(): ClockDisplayState {
+        val now = Date()
+        val locale = Locale.getDefault()
+        return ClockDisplayState(
+            hour = SimpleDateFormat("HH", locale).format(now),
+            minute = SimpleDateFormat("mm", locale).format(now),
+            dayOfWeek = SimpleDateFormat("EEEE", locale).format(now),
+            dayNumber = SimpleDateFormat("d", locale).format(now),
+            monthName = SimpleDateFormat("MMMM", locale).format(now)
+        )
+    }
+
+    fun refreshClock() {
+        _clockState.value = buildClockState()
     }
 
     fun refreshPermissions() {
@@ -102,9 +176,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun getCachedIcon(packageName: String): ImageBitmap? = appRepository.getCachedIcon(packageName)
+    fun getCachedIcon(packageName: String): CachedAppIcon? = appRepository.getCachedIcon(packageName)
 
-    suspend fun loadIcon(packageName: String): ImageBitmap? = appRepository.loadIcon(packageName)
+    suspend fun loadIcon(packageName: String): CachedAppIcon? = appRepository.loadIcon(packageName)
 
     fun launchApp(packageName: String) {
         appRepository.launchApp(packageName)
@@ -120,6 +194,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch {
         focusRepository.setDynamicColor(enabled)
+    }
+
+    fun setAccentColor(argb: Int, label: String) = viewModelScope.launch {
+        focusRepository.setAccentColor(argb, label)
+    }
+
+    fun setThemedIcons(enabled: Boolean) = viewModelScope.launch {
+        focusRepository.setThemedIcons(enabled)
     }
 
     fun setLiteMode(enabled: Boolean) = viewModelScope.launch {
@@ -231,6 +313,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        focusTickerJob?.cancel()
+        runCatching { appContext.unregisterReceiver(timeReceiver) }
         appRepository.unregister()
         super.onCleared()
     }

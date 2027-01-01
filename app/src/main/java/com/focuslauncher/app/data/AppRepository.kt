@@ -6,9 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.Build
 import android.util.LruCache
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
@@ -22,8 +22,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Loads installed launchable apps off the main thread, listens for package install/remove
- * broadcasts, and caches downscaled app icons in an LruCache for 60 fps scrolling on Helio G85.
+ * Loads installed launchable apps once off the main thread, listens for package install/remove
+ * broadcasts, and decodes/caches both standard and Android 13+ monochrome icons at display size.
  */
 class AppRepository(context: Context) {
 
@@ -31,12 +31,12 @@ class AppRepository(context: Context) {
     private val pm: PackageManager = appContext.packageManager
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Target 44dp icon size in pixels (approx 88x88 px on 720x1650 POCO C55)
-    private val iconSizePx: Int = (44f * appContext.resources.displayMetrics.density)
+    // Exact display size for 70% icon inside 42-56dp badges (approx 76-96px on POCO C55)
+    private val iconSizePx: Int = (40f * appContext.resources.displayMetrics.density)
         .toInt()
-        .coerceIn(64, 128)
+        .coerceIn(64, 112)
 
-    private val iconCache = LruCache<String, ImageBitmap>(180)
+    private val iconCache = LruCache<String, CachedAppIcon>(220)
 
     private val _installedApps = MutableStateFlow<List<AppInfo>>(emptyList())
     val installedApps: StateFlow<List<AppInfo>> = _installedApps.asStateFlow()
@@ -95,7 +95,7 @@ class AppRepository(context: Context) {
             .mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
                 if (pkg == selfPackage) return@mapNotNull null
-                val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+                val label = info.loadLabel(pm).toString().trim()
                 if (label.isEmpty()) return@mapNotNull null
                 val isSystem = (info.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                 AppInfo(
@@ -109,17 +109,26 @@ class AppRepository(context: Context) {
             .toList()
     }
 
-    fun getCachedIcon(packageName: String): ImageBitmap? = iconCache.get(packageName)
+    fun getCachedIcon(packageName: String): CachedAppIcon? = iconCache.get(packageName)
 
-    suspend fun loadIcon(packageName: String): ImageBitmap? {
+    suspend fun loadIcon(packageName: String): CachedAppIcon? {
         iconCache.get(packageName)?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
                 val drawable = pm.getApplicationIcon(packageName)
-                val bitmap = drawable.toBitmap(width = iconSizePx, height = iconSizePx)
-                val imageBitmap = bitmap.asImageBitmap()
-                iconCache.put(packageName, imageBitmap)
-                imageBitmap
+                val fullBitmap = drawable.toBitmap(width = iconSizePx, height = iconSizePx).asImageBitmap()
+                val monoBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    drawable is AdaptiveIconDrawable
+                ) {
+                    drawable.monochrome?.let { mono ->
+                        mono.toBitmap(width = iconSizePx, height = iconSizePx).asImageBitmap()
+                    }
+                } else {
+                    null
+                }
+                val entry = CachedAppIcon(fullColor = fullBitmap, monochrome = monoBitmap)
+                iconCache.put(packageName, entry)
+                entry
             }.getOrNull()
         }
     }
@@ -147,6 +156,6 @@ class AppRepository(context: Context) {
     }
 
     fun unregister() {
-        runCatching { appContext.unregisterReceiver(packageReceiver) }
+        runCatching { appContext.unregisterReceiver(packageReceiver) }.getOrNull()
     }
 }

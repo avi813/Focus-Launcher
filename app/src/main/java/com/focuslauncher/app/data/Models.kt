@@ -10,10 +10,36 @@ enum class ThemeMode {
 }
 
 @Immutable
+data class AccentPreset(
+    val name: String,
+    val argb: Int
+)
+
+object AccentPresets {
+    val VIOLET = AccentPreset("Violet", 0xFFAD8DFD.toInt())
+    val CORAL = AccentPreset("Coral", 0xFFF77C56.toInt())
+    val LIME = AccentPreset("Lime", 0xFF87B73A.toInt())
+    val OCEAN = AccentPreset("Ocean", 0xFF36ACFF.toInt())
+    val ROSE = AccentPreset("Rose", 0xFFF57597.toInt())
+    val MINT = AccentPreset("Mint", 0xFF00C495.toInt())
+
+    val ALL: List<AccentPreset> = listOf(VIOLET, CORAL, LIME, OCEAN, ROSE, MINT)
+}
+
+@Immutable
 data class AppInfo(
     val packageName: String,
     val label: String,
-    val isSystemApp: Boolean
+    val isSystemApp: Boolean,
+    val sectionLetter: String = label.firstOrNull()?.uppercaseChar()?.let {
+        if (it in 'A'..'Z') it.toString() else "#"
+    } ?: "#"
+)
+
+@Immutable
+data class CachedAppIcon(
+    val fullColor: androidx.compose.ui.graphics.ImageBitmap,
+    val monochrome: androidx.compose.ui.graphics.ImageBitmap? = null
 )
 
 @Immutable
@@ -37,9 +63,9 @@ data class NoteItem(
 data class BlockSchedule(
     val id: String,
     val name: String,
-    val startMinuteOfDay: Int, // 0..1439
-    val endMinuteOfDay: Int,   // 0..1439 (supports overnight if end < start)
-    val daysOfWeek: Set<Int>,  // Calendar.SUNDAY (1) .. Calendar.SATURDAY (7)
+    val startMinuteOfDay: Int,
+    val endMinuteOfDay: Int,
+    val daysOfWeek: Set<Int>,
     val enabled: Boolean = true
 )
 
@@ -77,8 +103,11 @@ data class ScreenTimeReport(
 @Immutable
 data class LauncherSettings(
     val onboardingCompleted: Boolean = false,
-    val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val dynamicColor: Boolean = false,
+    val accentColorArgb: Int = AccentPresets.VIOLET.argb,
+    val accentLabel: String = AccentPresets.VIOLET.name,
+    val themedIcons: Boolean = true,
     val liteMode: Boolean = false,
     val liteModeAutoDetected: Boolean = false,
     val favoritePackages: List<String> = emptyList(),

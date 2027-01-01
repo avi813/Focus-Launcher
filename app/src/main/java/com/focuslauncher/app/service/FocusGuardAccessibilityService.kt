@@ -27,6 +27,8 @@ import com.focuslauncher.app.data.GuardBlockReason
 import com.focuslauncher.app.data.GuardDecision
 import com.focuslauncher.app.data.SecurityManager
 import com.focuslauncher.app.data.UsageStatsHelper
+import com.focuslauncher.app.ui.theme.ExpressiveColorEngine
+import com.focuslauncher.app.ui.theme.OverlayPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,8 +43,8 @@ import kotlinx.coroutines.launch
  * Scheduled Blocking, and the 5-Second Mindful Pause across the entire device
  * (including launches from recents, notifications, or other apps).
  *
+ * Dynamically themes all overlays with the user's chosen Material 3 Expressive accent color.
  * Privacy guarantee: only reads event.packageName on TYPE_WINDOW_STATE_CHANGED.
- * Never inspects window hierarchy or screen text.
  */
 class FocusGuardAccessibilityService : AccessibilityService() {
 
@@ -73,7 +75,6 @@ class FocusGuardAccessibilityService : AccessibilityService() {
 
         _isRunning.value = true
 
-        // Keep GuardEngine synced with latest DataStore settings without polling
         serviceScope.launch {
             repository.settingsFlow.collect { settings ->
                 GuardEngine.latestSettings = settings
@@ -102,7 +103,6 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
 
-        // Ignore our own overlay / biometric bridge transitions
         if (pkg == packageName) {
             if (activeOverlayPackage != null && event.className?.toString()?.contains("BiometricBridgeActivity") != true) {
                 dismissOverlay()
@@ -110,7 +110,6 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             return
         }
 
-        // If overlay is already showing for this exact package, keep it up
         if (overlayView != null && activeOverlayPackage == pkg) return
 
         val label = resolveAppLabel(pkg)
@@ -153,16 +152,22 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         }.getOrDefault(packageName)
     }
 
+    private fun currentPalette(): OverlayPalette {
+        val s = GuardEngine.latestSettings
+        return ExpressiveColorEngine.resolveOverlayPalette(s.accentColorArgb, s.themeMode)
+    }
+
     private fun showOverlay(decision: GuardDecision) {
         dismissOverlay()
         activeOverlayPackage = decision.packageName
+        val palette = currentPalette()
 
         val view = when (decision.reason) {
-            GuardBlockReason.APP_LOCKED -> buildAppLockView(decision)
-            GuardBlockReason.MINDFUL_PAUSE -> buildMindfulPauseView(decision)
+            GuardBlockReason.APP_LOCKED -> buildAppLockView(decision, palette)
+            GuardBlockReason.MINDFUL_PAUSE -> buildMindfulPauseView(decision, palette)
             GuardBlockReason.FOCUS_MODE,
             GuardBlockReason.SCHEDULED_BLOCK,
-            GuardBlockReason.DAILY_LIMIT_REACHED -> buildHardBlockView(decision)
+            GuardBlockReason.DAILY_LIMIT_REACHED -> buildHardBlockView(decision, palette)
         }
 
         val flags = if (decision.reason == GuardBlockReason.APP_LOCKED) {
@@ -216,20 +221,20 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun createContainer(): LinearLayout {
+    private fun createContainer(palette: OverlayPalette): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#F50D1210"))
-            setPadding(dp(28), dp(48), dp(28), dp(48))
+            setBackgroundColor(palette.scrimColor)
+            setPadding(dp(24), dp(48), dp(24), dp(48))
         }
     }
 
-    private fun createCard(): LinearLayout {
+    private fun createCard(palette: OverlayPalette): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = roundedBackground(Color.parseColor("#18211E"), 28)
+            background = roundedBackground(palette.cardColor, 34)
             setPadding(dp(24), dp(28), dp(24), dp(24))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -238,9 +243,9 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun buildHardBlockView(decision: GuardDecision): View {
-        val root = createContainer()
-        val card = createCard()
+    private fun buildHardBlockView(decision: GuardDecision, palette: OverlayPalette): View {
+        val root = createContainer(palette)
+        val card = createCard(palette)
 
         val badgeText = when (decision.reason) {
             GuardBlockReason.FOCUS_MODE -> "FOCUS MODE"
@@ -253,35 +258,36 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             text = badgeText
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#A7F3D0"))
-            background = roundedBackground(Color.parseColor("#1E3A2F"), 50)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setTextColor(palette.onPrimaryContainerColor)
+            background = roundedBackground(palette.primaryContainerColor, 50)
+            setPadding(dp(16), dp(7), dp(16), dp(7))
         }
 
         val title = TextView(this).apply {
             text = "${decision.appLabel} is paused"
-            textSize = 24f
+            textSize = 26f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(palette.textPrimaryColor)
             gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(10))
+            setPadding(0, dp(20), 0, dp(10))
         }
 
         val subtitle = TextView(this).apply {
             text = decision.detail
             textSize = 15f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(palette.textSecondaryColor)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(24))
+            setPadding(0, 0, 0, dp(26))
         }
 
         val homeBtn = Button(this).apply {
             text = "Return to Focus Launcher"
             isAllCaps = false
             textSize = 16f
-            setTextColor(Color.parseColor("#0B1F16"))
-            background = roundedBackground(Color.parseColor("#A7F3D0"), 20)
-            setPadding(dp(20), dp(14), dp(20), dp(14))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.onPrimaryColor)
+            background = roundedBackground(palette.primaryColor, 26)
+            setPadding(dp(20), dp(15), dp(20), dp(15))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -297,44 +303,45 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         return root
     }
 
-    private fun buildMindfulPauseView(decision: GuardDecision): View {
-        val root = createContainer()
-        val card = createCard()
+    private fun buildMindfulPauseView(decision: GuardDecision, palette: OverlayPalette): View {
+        val root = createContainer(palette)
+        val card = createCard(palette)
 
         val badge = TextView(this).apply {
             text = "MINDFUL PAUSE"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FDE68A"))
-            background = roundedBackground(Color.parseColor("#3B2F16"), 50)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setTextColor(palette.onTertiaryContainerColor)
+            background = roundedBackground(palette.tertiaryContainerColor, 50)
+            setPadding(dp(16), dp(7), dp(16), dp(7))
         }
 
         val title = TextView(this).apply {
             text = "Do you really need\n${decision.appLabel}?"
-            textSize = 24f
+            textSize = 26f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(palette.textPrimaryColor)
             gravity = Gravity.CENTER
-            setPadding(0, dp(18), 0, dp(8))
+            setPadding(0, dp(20), 0, dp(8))
         }
 
         val countdownText = TextView(this).apply {
             text = "5"
-            textSize = 44f
+            textSize = 52f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#A7F3D0"))
+            setTextColor(palette.primaryColor)
             gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(20))
+            setPadding(0, dp(6), 0, dp(20))
         }
 
         val goHomeBtn = Button(this).apply {
             text = "No, go back home"
             isAllCaps = false
             textSize = 16f
-            setTextColor(Color.parseColor("#0B1F16"))
-            background = roundedBackground(Color.parseColor("#A7F3D0"), 20)
-            setPadding(dp(20), dp(14), dp(20), dp(14))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.onPrimaryColor)
+            background = roundedBackground(palette.primaryColor, 26)
+            setPadding(dp(20), dp(15), dp(20), dp(15))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -348,9 +355,9 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             isEnabled = false
             alpha = 0.45f
             textSize = 15f
-            setTextColor(Color.parseColor("#E2E8F0"))
-            background = roundedBackground(Color.parseColor("#2A3531"), 20)
-            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setTextColor(palette.textPrimaryColor)
+            background = roundedBackground(palette.secondaryButtonColor, 24)
+            setPadding(dp(20), dp(13), dp(20), dp(13))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -385,44 +392,44 @@ class FocusGuardAccessibilityService : AccessibilityService() {
         return root
     }
 
-    private fun buildAppLockView(decision: GuardDecision): View {
-        val root = createContainer()
-        val card = createCard()
+    private fun buildAppLockView(decision: GuardDecision, palette: OverlayPalette): View {
+        val root = createContainer(palette)
+        val card = createCard(palette)
         var recoveryMode = false
 
         val badge = TextView(this).apply {
             text = "APP LOCK"
             textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#A7F3D0"))
-            background = roundedBackground(Color.parseColor("#1E3A2F"), 50)
-            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setTextColor(palette.onPrimaryContainerColor)
+            background = roundedBackground(palette.primaryContainerColor, 50)
+            setPadding(dp(16), dp(7), dp(16), dp(7))
         }
 
         val title = TextView(this).apply {
             text = "Unlock ${decision.appLabel}"
-            textSize = 23f
+            textSize = 25f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(palette.textPrimaryColor)
             gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(6))
+            setPadding(0, dp(18), 0, dp(6))
         }
 
         val statusText = TextView(this).apply {
             text = "Enter your Focus Launcher password"
             textSize = 14f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextColor(palette.textSecondaryColor)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(16))
+            setPadding(0, 0, 0, dp(18))
         }
 
         val input = EditText(this).apply {
             hint = "Password"
-            setHintTextColor(Color.parseColor("#94A3B8"))
-            setTextColor(Color.WHITE)
+            setHintTextColor(palette.textSecondaryColor)
+            setTextColor(palette.textPrimaryColor)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            background = roundedBackground(Color.parseColor("#24302C"), 16)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundedBackground(palette.inputSurfaceColor, 20)
+            setPadding(dp(18), dp(15), dp(18), dp(15))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -433,9 +440,10 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             text = "Unlock"
             isAllCaps = false
             textSize = 16f
-            setTextColor(Color.parseColor("#0B1F16"))
-            background = roundedBackground(Color.parseColor("#A7F3D0"), 20)
-            setPadding(dp(20), dp(14), dp(20), dp(14))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(palette.onPrimaryColor)
+            background = roundedBackground(palette.primaryColor, 26)
+            setPadding(dp(20), dp(15), dp(20), dp(15))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -455,14 +463,14 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             lockoutTimer = object : CountDownTimer(remaining, 1_000L) {
                 override fun onTick(millisUntilFinished: Long) {
                     val sec = ((millisUntilFinished + 999L) / 1000L).coerceAtLeast(1L)
-                    statusText.setTextColor(Color.parseColor("#FCA5A5"))
+                    statusText.setTextColor(Color.parseColor("#FFB4AB"))
                     statusText.text = "Too many wrong attempts. Try again in ${sec}s."
                 }
 
                 override fun onFinish() {
                     unlockBtn.isEnabled = true
                     unlockBtn.alpha = 1f
-                    statusText.setTextColor(Color.parseColor("#CBD5E1"))
+                    statusText.setTextColor(palette.textSecondaryColor)
                     statusText.text = if (recoveryMode) "Enter your recovery code" else "Enter your Focus Launcher password"
                 }
             }.start()
@@ -503,7 +511,7 @@ class FocusGuardAccessibilityService : AccessibilityService() {
                     if (lockoutUntil > System.currentTimeMillis()) {
                         applyLockoutState(lockoutUntil)
                     } else {
-                        statusText.setTextColor(Color.parseColor("#FCA5A5"))
+                        statusText.setTextColor(Color.parseColor("#FFB4AB"))
                         statusText.text = if (recoveryMode) "Incorrect recovery code." else "Incorrect password."
                     }
                 }
@@ -514,7 +522,7 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             text = "Use recovery code"
             isAllCaps = false
             textSize = 14f
-            setTextColor(Color.parseColor("#A7F3D0"))
+            setTextColor(palette.primaryColor)
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener {
                 recoveryMode = !recoveryMode
@@ -537,9 +545,9 @@ class FocusGuardAccessibilityService : AccessibilityService() {
             text = "Go Home"
             isAllCaps = false
             textSize = 14f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            background = roundedBackground(Color.parseColor("#2A3531"), 16)
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            setTextColor(palette.textPrimaryColor)
+            background = roundedBackground(palette.secondaryButtonColor, 20)
+            setPadding(dp(16), dp(11), dp(16), dp(11))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -558,9 +566,10 @@ class FocusGuardAccessibilityService : AccessibilityService() {
                 text = "Unlock with Biometrics"
                 isAllCaps = false
                 textSize = 15f
-                setTextColor(Color.WHITE)
-                background = roundedBackground(Color.parseColor("#254236"), 20)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(palette.onPrimaryContainerColor)
+                background = roundedBackground(palette.primaryContainerColor, 24)
+                setPadding(dp(16), dp(13), dp(16), dp(13))
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT

@@ -1,9 +1,11 @@
 package com.focuslauncher.app.ui.screens
 
 import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,20 +13,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,406 +38,466 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.focuslauncher.app.data.AppInfo
 import com.focuslauncher.app.data.LauncherSettings
 import com.focuslauncher.app.data.ThemeMode
 import com.focuslauncher.app.ui.PermissionStatus
 import com.focuslauncher.app.ui.components.AppIcons
+import com.focuslauncher.app.ui.components.ExpressiveScreenHeader
+import com.focuslauncher.app.ui.theme.ExpressiveShapes
 import com.focuslauncher.app.util.PermissionHelper
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(
     settings: LauncherSettings,
-    installedApps: List<AppInfo>,
     permissionStatus: PermissionStatus,
+    onOpenColorSelector: () -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
+    onSetThemedIcons: (Boolean) -> Unit,
     onSetLiteMode: (Boolean) -> Unit,
     onSetLockSystemSettings: (Boolean) -> Unit,
     onSetLockLauncherSettings: (Boolean) -> Unit,
     onSetBiometricEnabled: (Boolean) -> Unit,
+    onSetupPassword: (String, (String) -> Unit) -> Unit,
     onChangePassword: (String) -> Unit,
-    onRegenerateRecoveryCode: ((String) -> Unit) -> Unit,
-    onUnhideApp: (String) -> Unit,
-    onReopenOnboarding: () -> Unit,
+    onRegenerateRecovery: ((String) -> Unit) -> Unit,
+    onOpenOnboarding: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var newlyGeneratedRecovery by remember { mutableStateOf<String?>(null) }
-
-    val hiddenApps = remember(installedApps, settings.hiddenPackages) {
-        installedApps.filter { settings.hiddenPackages.contains(it.packageName) }
-    }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var recoveryCodeToDisplay by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        ExpressiveScreenHeader(
+            title = "Settings",
+            onBack = onBack
+        )
+
+        // Appearance Section
+        SectionLabel("Appearance")
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            // Colour selector row
+            Surface(
+                onClick = onOpenColorSelector,
+                shape = ExpressiveShapes.segmentedItemShape(0, 4),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Your colour", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                "Wallpaper colours"
+                            } else {
+                                settings.accentLabel
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(ExpressiveShapes.Cookie9SidedShape)
+                            .background(Color(settings.accentColorArgb))
+                    )
+                }
+            }
+
+            // Theme mode connected button group
+            Surface(
+                shape = ExpressiveShapes.segmentedItemShape(1, 4),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Theme mode", style = MaterialTheme.typography.titleMedium)
+                    val modes = listOf(
+                        ThemeMode.DARK to "Dark",
+                        ThemeMode.PURE_BLACK to "Black",
+                        ThemeMode.LIGHT to "Light"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
+                    ) {
+                        modes.forEachIndexed { idx, (mode, label) ->
+                            val shapes = when (idx) {
+                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                            }
+                            ToggleButton(
+                                checked = settings.themeMode == mode,
+                                onCheckedChange = { if (it) onSetThemeMode(mode) },
+                                shapes = shapes,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(label, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Themed icons toggle
+            SegmentedSwitchRow(
+                title = "Themed icons",
+                subtitle = "Tint Android 13+ monochrome app icons to your accent",
+                checked = settings.themedIcons,
+                shape = ExpressiveShapes.segmentedItemShape(2, 4),
+                onCheckedChange = onSetThemedIcons
+            )
+
+            // Lite mode toggle
+            SegmentedSwitchRow(
+                title = "Lite mode",
+                subtitle = "Reduces spring animations for maximum speed on budget phones",
+                checked = settings.liteMode,
+                shape = ExpressiveShapes.segmentedItemShape(3, 4),
+                onCheckedChange = onSetLiteMode
+            )
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SegmentedSwitchRow(
+                title = "Use wallpaper colours",
+                subtitle = "Override custom accent with Android 12+ wallpaper palette",
+                checked = settings.dynamicColor,
+                shape = RoundedCornerShape(26.dp),
+                onCheckedChange = onSetDynamicColor
+            )
+        }
+
+        // Security & App Lock Section
+        SectionLabel("App Lock & Security")
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Surface(
+                shape = ExpressiveShapes.segmentedItemShape(0, 4),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (settings.hasPasswordSet) "App Lock password active" else "No App Lock password set",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Stored locally with salted PBKDF2-HMAC-SHA256. 5 wrong attempts triggers a 60s lockout.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { showPasswordDialog = true },
+                            shape = RoundedCornerShape(18.dp)
+                        ) {
+                            Text(if (settings.hasPasswordSet) "Change password" else "Set password")
+                        }
+                        if (settings.hasPasswordSet) {
+                            OutlinedButton(
+                                onClick = { onRegenerateRecovery { code -> recoveryCodeToDisplay = code } },
+                                shape = RoundedCornerShape(18.dp)
+                            ) {
+                                Text("New recovery")
+                            }
+                        }
+                    }
+                }
+            }
+
+            SegmentedSwitchRow(
+                title = "Biometric unlock",
+                subtitle = "Allow fingerprint or face unlock for locked apps",
+                checked = settings.biometricEnabled,
+                enabled = settings.hasPasswordSet,
+                shape = ExpressiveShapes.segmentedItemShape(1, 4),
+                onCheckedChange = onSetBiometricEnabled
+            )
+
+            SegmentedSwitchRow(
+                title = "Lock Android System Settings",
+                subtitle = "Helps prevent disabling Focus Guard",
+                checked = settings.lockSystemSettings,
+                enabled = settings.hasPasswordSet,
+                shape = ExpressiveShapes.segmentedItemShape(2, 4),
+                onCheckedChange = onSetLockSystemSettings
+            )
+
+            SegmentedSwitchRow(
+                title = "Lock Focus Launcher Settings",
+                subtitle = "Require password before opening this screen",
+                checked = settings.lockLauncherSettings,
+                enabled = settings.hasPasswordSet,
+                shape = ExpressiveShapes.segmentedItemShape(3, 4),
+                onCheckedChange = onSetLockLauncherSettings
+            )
+        }
+
+        // Permissions & MIUI Setup
+        SectionLabel("Permissions & MIUI / HyperOS")
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            PermissionRow(
+                title = "Default Home App",
+                ok = permissionStatus.isDefaultLauncher,
+                shape = ExpressiveShapes.segmentedItemShape(0, 5),
+                onClick = { PermissionHelper.openDefaultHomeSettings(context) }
+            )
+            PermissionRow(
+                title = "Focus Guard Accessibility",
+                ok = permissionStatus.isAccessibilityEnabled && permissionStatus.isAccessibilityRunning,
+                shape = ExpressiveShapes.segmentedItemShape(1, 5),
+                onClick = { PermissionHelper.openAccessibilitySettings(context) }
+            )
+            PermissionRow(
+                title = "Usage Access (Limits & Stats)",
+                ok = permissionStatus.hasUsageAccess,
+                shape = ExpressiveShapes.segmentedItemShape(2, 5),
+                onClick = { PermissionHelper.openUsageAccessSettings(context) }
+            )
+            PermissionRow(
+                title = "Unrestricted Battery",
+                ok = permissionStatus.isBatteryUnrestricted,
+                shape = ExpressiveShapes.segmentedItemShape(3, 5),
+                onClick = { PermissionHelper.openBatteryOptimizationSettings(context) }
+            )
+            Surface(
+                onClick = onOpenOnboarding,
+                shape = ExpressiveShapes.segmentedItemShape(4, 5),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Open POCO / MIUI Setup Guide",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Icon(
+                        AppIcons.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+
+    if (showPasswordDialog) {
+        var pass by remember { mutableStateOf("") }
+        var confirm by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showPasswordDialog = false },
+            title = { Text(if (settings.hasPasswordSet) "Change Password" else "Set App Lock Password") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = pass,
+                        onValueChange = { pass = it; error = null },
+                        label = { Text("Password (min 4 characters)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = confirm,
+                        onValueChange = { confirm = it; error = null },
+                        label = { Text("Confirm password") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (error != null) {
+                        Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when {
+                            pass.length < 4 -> error = "Use at least 4 characters."
+                            pass != confirm -> error = "Passwords do not match."
+                            else -> {
+                                if (settings.hasPasswordSet) {
+                                    onChangePassword(pass)
+                                } else {
+                                    onSetupPassword(pass) { code -> recoveryCodeToDisplay = code }
+                                }
+                                showPasswordDialog = false
+                            }
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPasswordDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    recoveryCodeToDisplay?.let { code ->
+        AlertDialog(
+            onDismissRequest = { recoveryCodeToDisplay = null },
+            title = { Text("Save Your Recovery Code") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Write this code down and keep it somewhere safe. You can use it if you ever forget your password. It is shown only once.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = code,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { recoveryCodeToDisplay = null }) {
+                    Text("I wrote it down")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 4.dp)
+    )
+}
+
+@Composable
+private fun SegmentedSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    shape: Shape,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(AppIcons.Back, contentDescription = "Back")
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Text("Settings", style = MaterialTheme.typography.headlineSmall)
-        }
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Appearance & Performance
-            item(key = "appearance") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Text("Appearance & Performance", style = MaterialTheme.typography.titleMedium)
-
-                        val themes = listOf(
-                            ThemeMode.SYSTEM to "Auto",
-                            ThemeMode.LIGHT to "Light",
-                            ThemeMode.DARK to "Dark",
-                            ThemeMode.PURE_BLACK to "Black"
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-                        ) {
-                            themes.forEachIndexed { idx, (mode, label) ->
-                                val shapes = when (idx) {
-                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    themes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                                }
-                                ToggleButton(
-                                    checked = settings.themeMode == mode,
-                                    onCheckedChange = { onSetThemeMode(mode) },
-                                    shapes = shapes,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(label, maxLines = 1)
-                                }
-                            }
-                        }
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            SettingSwitchRow(
-                                title = "Dynamic colour",
-                                subtitle = "Match your Android 12+ wallpaper palette",
-                                checked = settings.dynamicColor,
-                                onCheckedChange = onSetDynamicColor
-                            )
-                        }
-
-                        SettingSwitchRow(
-                            title = "Lite mode",
-                            subtitle = if (settings.liteModeAutoDetected) {
-                                "Auto-enabled for low-RAM devices. Reduces animations while keeping the same expressive layout."
-                            } else {
-                                "Reduces animations & wavy effects for smoother 60 fps on budget hardware."
-                            },
-                            checked = settings.liteMode,
-                            onCheckedChange = onSetLiteMode
-                        )
-                    }
-                }
-            }
-
-            // App Lock & Security
-            item(key = "security") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text("App Lock & Security", style = MaterialTheme.typography.titleMedium)
-
-                        SettingSwitchRow(
-                            title = "Biometric unlock",
-                            subtitle = "Allow fingerprint or face unlock on locked apps",
-                            checked = settings.biometricEnabled,
-                            onCheckedChange = onSetBiometricEnabled
-                        )
-
-                        SettingSwitchRow(
-                            title = "Lock system Settings",
-                            subtitle = "Prevent bypassing App Lock or uninstalling from Android Settings",
-                            checked = settings.lockSystemSettings,
-                            onCheckedChange = onSetLockSystemSettings
-                        )
-
-                        SettingSwitchRow(
-                            title = "Lock Focus Launcher settings",
-                            subtitle = "Require password before opening this screen",
-                            checked = settings.lockLauncherSettings,
-                            onCheckedChange = onSetLockLauncherSettings
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = { showChangePasswordDialog = true },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (settings.hasPasswordSet) "Change Password" else "Set Password")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    onRegenerateRecoveryCode { code ->
-                                        newlyGeneratedRecovery = code
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("New Recovery")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // MIUI / HyperOS & Permissions Health
-            item(key = "miui_permissions") {
-                Card(
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Permissions & MIUI / HyperOS", style = MaterialTheme.typography.titleMedium)
-
-                        PermissionActionRow(
-                            label = "Default Home App",
-                            status = if (permissionStatus.isDefaultLauncher) "Active" else "Not set",
-                            onClick = { PermissionHelper.openHomeSettings(context) }
-                        )
-                        PermissionActionRow(
-                            label = "App Guard Accessibility",
-                            status = if (permissionStatus.isAccessibilityEnabled) "Enabled" else "Off",
-                            onClick = { PermissionHelper.openAccessibilitySettings(context) }
-                        )
-                        PermissionActionRow(
-                            label = "Usage Access",
-                            status = if (permissionStatus.hasUsageAccess) "Granted" else "Off",
-                            onClick = { PermissionHelper.openUsageAccessSettings(context) }
-                        )
-                        PermissionActionRow(
-                            label = "MIUI / HyperOS Autostart",
-                            status = "Open",
-                            onClick = { PermissionHelper.openMiuiAutostartSettings(context) }
-                        )
-                        PermissionActionRow(
-                            label = "Battery Saver (No restrictions)",
-                            status = if (permissionStatus.isBatteryUnrestricted) "Unrestricted" else "Check",
-                            onClick = { PermissionHelper.openMiuiBatterySaverSettings(context) }
-                        )
-
-                        TextButton(onClick = onReopenOnboarding) {
-                            Text("Re-open First-Run Setup Guide")
-                        }
-                    }
-                }
-            }
-
-            // Hidden Apps
-            if (hiddenApps.isNotEmpty()) {
-                item(key = "hidden_apps") {
-                    Card(
-                        shape = MaterialTheme.shapes.large,
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Hidden Apps (${hiddenApps.size})", style = MaterialTheme.typography.titleMedium)
-                            hiddenApps.forEach { app ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(app.label, style = MaterialTheme.typography.bodyLarge)
-                                    TextButton(onClick = { onUnhideApp(app.packageName) }) {
-                                        Text("Unhide")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            item { Spacer(modifier = Modifier.height(16.dp)) }
-        }
-    }
-
-    if (showChangePasswordDialog) {
-        ChangePasswordDialog(
-            onSave = { newPw ->
-                onChangePassword(newPw)
-                showChangePasswordDialog = false
-            },
-            onDismiss = { showChangePasswordDialog = false }
-        )
-    }
-
-    if (newlyGeneratedRecovery != null) {
-        AlertDialog(
-            onDismissRequest = { newlyGeneratedRecovery = null },
-            title = { Text("New Recovery Code") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Write this code down in a safe place. It is shown only once and replaces your previous code:")
-                    Text(
-                        text = newlyGeneratedRecovery.orEmpty(),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = { newlyGeneratedRecovery = null }) {
-                    Text("I saved it")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun SettingSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                enabled = enabled
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 @Composable
-private fun PermissionActionRow(
-    label: String,
-    status: String,
+private fun PermissionRow(
+    title: String,
+    ok: Boolean,
+    shape: Shape,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = status,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        TextButton(onClick = onClick) {
-            Text("Configure")
-        }
-    }
-}
-
-@Composable
-private fun ChangePasswordDialog(
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var pw1 by remember { mutableStateOf("") }
-    var pw2 by remember { mutableStateOf("") }
-    val error = when {
-        pw1.isNotEmpty() && pw1.length < 4 -> "Use at least 4 characters"
-        pw2.isNotEmpty() && pw1 != pw2 -> "Passwords do not match"
-        else -> null
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Update App Lock Password") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = pw1,
-                    onValueChange = { pw1 = it },
-                    label = { Text("New password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = pw2,
-                    onValueChange = { pw2 = it },
-                    label = { Text("Confirm password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (error != null) {
-                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(pw1) },
-                enabled = pw1.length >= 4 && pw1 == pw2
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 15.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer
             ) {
-                Text("Save")
+                Text(
+                    text = if (ok) "Active" else "Set up",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
-    )
+    }
 }
